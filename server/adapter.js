@@ -1,0 +1,90 @@
+'use strict';
+// The ONLY place that talks to an app. It speaks the Support API from the integration spec,
+// so a pretend app and a real app look identical to the rest of the Nexus.
+const crypto = require('crypto');
+
+const stats = {};            // per-app counters since the server started
+const TIMEOUT_MS = 8000;
+
+class AppError extends Error {
+  constructor(message, status) { super(message); this.status = status; }
+}
+
+
+// Real apps rarely match the spec word for word. These helpers accept the common alternative field names
+// and turn everything into the shape the Nexus uses internally.
+const pick = (o, ...keys) => { for (const k of keys) if (o && o[k] !== undefined && o[k] !== null && o[k] !== '') return o[k]; return undefined; };
+const MSG_TYPE = { user: 'user', customer: 'user', inbound: 'user', contact: 'user', visitor: 'user', agent: 'agent', admin: 'agent', staff: 'agent', support: 'agent', outbound: 'agent', reply: 'agent', note: 'note', internal: 'note' };
+function normMessage(m, i) {
+  const rawType = String(pick(m, 'type', 'sender_type', 'sender', 'role', 'direction', 'from') || 'user').toLowerCase();
+  return { id: String(pick(m, 'id', 'message_id', '_id') ?? i), type: ['user', 'agent', 'reply', 'note'].includes(rawType) ? rawType : (MSG_TYPE[rawType] || 'user'), author: pick(m, 'author', 'author_name', 'name', 'sender_name') || '',
+    body_text: pick(m, 'body_text', 'body', 'message', 'text', 'content') || '', attachments: pick(m, 'attachments') || [], created_at: pick(m, 'created_at', 'createdAt', 'created', 'timestamp', 'sent_at') };
+}
+function normTicket(t) {
+  if (!t || typeof t !== 'object') return t;
+  const id = pick(t, 'id', 'ticket_id', 'ticketId', 'ticket_number', 'number', 'ticket_no', 'reference', 'key', 'uuid', '_id');
+  const msgs = pick(t, 'messages', 'conversation', 'thread', 'replies', 'comments');
+  const created = pick(t, 'created_at', 'createdAt', 'created', 'opened_at');
+  const out = { id: id === undefined ? undefined : String(id), subject: pick(t, 'subject', 'title', 'topic', 'category', 'type'), status: String(pick(t, 'status', 'state') || 'open').toLowerCase(),
+    priority: String(pick(t, 'priority') || 'normal').toLowerCase(), channel: pick(t, 'channel', 'source'), user_id: pick(t, 'user_id', 'userId', 'customer_id', 'requester_id'),
+    user_email: pick(t, 'user_email', 'email', 'customer_email', 'requester_email', 'userEmail'), assignee: pick(t, 'assignee', 'assigned_to', 'assignee_email'),
+    created_at: created, updated_at: pick(t, 'updated_at', 'updatedAt', 'updated', 'last_activity_at') || created };
+  if (!['open', 'pending', 'resolved', 'closed'].includes(out.status)) out.status = ({ replied: 'pending', answered: 'pending', waiting: 'pending', solved: 'resolved', done: 'resolved', new: 'open' })[out.status] || 'open';
+  if (!['low', 'normal', 'high', 'urgent'].includes(out.priority)) out.priority = 'normal';
+  if (Array.isArray(msgs)) out.messages = msgs.map(normMessage);
+  else if (pick(t, 'message', 'body', 'description', 'text')) out.messages = [normMessage({ body: pick(t, 'message', 'body', 'description', 'text'), created_at: created, type: 'user', author: pick(t, 'name', 'user_name', 'customer_name') }, 0)];
+  return out;
+}
+
+async function call(app, method, path, { query, body, agent, idem } = {}) {
+  if (!app.configured) throw new AppError(`${app.name} is not connected yet (add its address and API key on the Apps page)`, 0);
+  const url = new URL(app.baseUrl.replace(/\/$/, '') + path);
+  for (const [k, v] of Object.entries(query || {})) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
+  const headers = {
+    Authorization: `Bearer ${app.apiKey}`,
+    Accept: 'application/json',
+    'X-Nexus-Agent': agent || 'nexus-system'
+  };
+  if (body) headers['Content-Type'] = 'application/json';
+  if (idem) headers['Idempotency-Key'] = idem;
+  const s = (stats[app.key] ||= { calls: 0, errors: 0 });
+  s.calls++;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  let res;
+  try {
+    res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: ctrl.signal });
+  } catch (e) {
+    s.errors++;
+    throw new AppError(e.name === 'AbortError' ? `${app.name} did not answer within ${TIMEOUT_MS / 1000}s` : `Cannot reach ${app.name}: ${e.cause?.code || e.message}`, 0);
+  } finally { clearTimeout(timer); }
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+  if (!res.ok) {
+    s.errors++;
+    const where = `${method} ${url.origin}${url.pathname}`;
+    const hint = res.status === 404 ? ' The app has no Support API at this address yet. Check the address, or ask its team to build the endpoints in the integration spec.'
+      : res.status === 401 || res.status === 403 ? ' The app rejected the API key. Check the key and its permissions.'
+      : data && !data.error && res.headers.get('content-type')?.includes('html') ? ' It returned a web page, not API data, so this address may be the admin website rather than the API.' : '';
+    throw new AppError((data?.error?.message || `${app.name} answered ${res.status} for ${where}.`) + hint, res.status);
+  }
+  return data;
+}
+
+module.exports = {
+  AppError, stats,
+  health: (app) => call(app, 'GET', '/health'),
+  listTickets: async (app, query) => {
+    const d = await call(app, 'GET', '/tickets', { query });
+    const items = Array.isArray(d) ? d : d?.items || d?.data || d?.tickets || d?.results;
+    if (!Array.isArray(items)) throw new AppError(`${app.name} answered GET /tickets, but not with a list of tickets. Expected {"items":[...],"next_cursor":...}. It sent: ${JSON.stringify(d).slice(0, 160)}`, 0);
+    return { items: items.map(normTicket), next_cursor: (Array.isArray(d) ? null : d?.next_cursor ?? d?.nextCursor ?? d?.cursor) || null };
+  },
+  getTicket: async (app, id) => { const d = await call(app, 'GET', `/tickets/${encodeURIComponent(id)}`); return normTicket(d?.ticket || d?.data || d); },
+  postMessage: (app, id, body, opts) => call(app, 'POST', `/tickets/${encodeURIComponent(id)}/messages`, { body, ...opts }),
+  patchTicket: (app, id, body, opts) => call(app, 'PATCH', `/tickets/${encodeURIComponent(id)}`, { body, ...opts }),
+  getUser: (app, id) => call(app, 'GET', `/users/${encodeURIComponent(id)}`),
+  userAction: (app, id, body, opts) => call(app, 'POST', `/users/${encodeURIComponent(id)}/actions`, { body, ...opts }),
+  newKey: () => crypto.randomUUID()
+};

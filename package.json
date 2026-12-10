@@ -1,0 +1,20 @@
+{
+  "name": "application-nexus",
+  "version": "0.1.0",
+  "private": true,
+  "description": "One support desk for all in-house SaaS apps (local development build)",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "reset": "node scripts/reset.js",
+    "test": "node scripts/smoke-test.js"
+  },
+  "dependencies": {
+    "express": "4.21.2",
+    "nodemailer": "6.9.16",
+    "pg": "^8.23.1"
+  }
+}

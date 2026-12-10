@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Application Nexus</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/extra.css">
+</head>
+<body>
+<div id="login" class="loginwrap" hidden>
+  <form class="logincard" id="loginForm">
+    <h1>Application Nexus</h1>
+    <p class="muted">Sign in to the support console.</p>
+    <label for="lEmail">Email</label><input id="lEmail" type="email" autocomplete="username" required>
+    <label for="lPass">Password</label><input id="lPass" type="password" autocomplete="current-password" required>
+    <div id="lErr" class="lerr" role="alert"></div>
+    <button class="btn primary" type="submit">Sign in</button>
+    <p class="muted small">Development build. Starter accounts are listed in the terminal window where the server runs.</p>
+  </form>
+</div>
+<div id="shell" hidden>
+<header class="top">
+  <div class="brand"><i aria-hidden="true"></i> Application Nexus</div>
+  <nav class="views" id="views" aria-label="Sections"></nav>
+  <span class="sample" id="envTag" title="Pretend apps are running on this computer"></span>
+  <input id="q" class="search" type="search" placeholder="Search tickets, people, emails  ( / )" aria-label="Search tickets">
+  <span class="sp"></span>
+  <button id="sim" class="btn" title="Makes a pretend app create a ticket and send a signed webhook" hidden>Simulate new ticket</button>
+  <span class="who" id="who"></span>
+  <button id="logout" class="btn sm">Sign out</button>
+</header>
+<main id="inbox">
+  <nav class="col rail" aria-label="Applications" id="rail"></nav>
+  <section class="col listcol" aria-label="Tickets">
+    <div class="tabs" role="tablist" id="tabs"></div>
+    <div class="filters">
+      <select id="fPri" aria-label="Priority"><option value="">Any priority</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select>
+      <select id="fAss" aria-label="Assignee"><option value="">Anyone</option><option value="me">Assigned to me</option><option value="none">Unassigned</option></select>
+    </div>
+    <div id="list"></div>
+  </section>
+  <section class="col thread" aria-label="Conversation" id="thread"></section>
+  <aside class="col panel" aria-label="User" id="panel"></aside>
+</main>
+<div id="page" class="pagewrap" hidden></div>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

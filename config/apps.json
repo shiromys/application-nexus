@@ -1,0 +1,11 @@
+[
+  { "key": "ira", "name": "InstantResumeAI", "hue": 162 },
+  { "key": "rba", "name": "ResumeBlast.ai", "hue": 24 },
+  { "key": "rev", "name": "Revalidate.ai", "hue": 212 },
+  { "key": "sla", "name": "StarLegalAI", "hue": 268 },
+  { "key": "ios", "name": "InterviewOS", "hue": 338 },
+  { "key": "chw", "name": "Churnwatch", "hue": 44 },
+  { "key": "ach", "name": "AICourseHubPro", "hue": 190 },
+  { "key": "blm", "name": "Benzaiten LMS", "hue": 100 },
+  { "key": "saf", "name": "Star AI Finance", "hue": 285, "enabled": false }
+]
