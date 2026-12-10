@@ -10,7 +10,7 @@ const labelMin = (m) => (m < 60 ? `${m} minutes` : m < 1440 ? `${m / 60} ${m ===
 const toLocalInput = (d) => { const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
 function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => (el.hidden = true), 3200); }
 
-const S = { me: null, boot: null, tickets: [], detail: null, sel: null, status: 'open', apps: new Set(), pri: '', ass: '', q: '', mode: 'reply', drafts: {}, view: 'inbox', escs: [], sla: Number(localStorage.getItem('nexus.sla')) || 4 };
+const S = { me: null, boot: null, tickets: [], detail: null, sel: null, status: 'open', apps: new Set(), pri: '', ass: '', q: '', mode: 'reply', drafts: {}, ptab: 'info', pdata: {}, view: 'inbox', escs: [], sla: Number(localStorage.getItem('nexus.sla')) || 4 };
 const CANNED_DEFAULT = [
   ['Thanks for reporting', 'Thanks for letting us know. We are looking into this now and will update you here as soon as we have more.'],
   ['Need more details', 'Could you share a screenshot or the exact steps you took before this happened? That will help us find the cause quickly.'],
@@ -126,6 +126,7 @@ function renderThread() {
       <label>Priority <select id="sPri" ${w ? '' : 'disabled'}>${['low', 'normal', 'high', 'urgent'].map((v) => opt(v, v, t.priority)).join('')}</select></label>
       <label>Assignee <select id="sAss" ${w ? '' : 'disabled'}>${opt('', 'Unassigned', t.assignee || '')}${S.boot.agents.map((g) => opt(g.email, g.email === S.me.email ? 'Me' : g.name, t.assignee || '')).join('')}</select></label>
       ${w ? '<button class="btn sm" id="escalate">Escalate to app admin</button>' : ''}${escChips(d.escalations)}</div></div>
+  ${statusBanner(a)}
   <div class="msgs" id="msgs">${d.messages.map((m) => `<div class="msg ${m.type}"><div class="who2"><b>${esc(m.author)}</b>${m.type === 'note' ? '<span>Internal note, not shown to the user</span>' : ''}<span>${full(m.at)}</span></div>
     <div class="body">${esc(m.text)}</div>${(m.attachments || []).map((f) => `<span class="att">${esc(f.name)} · ${esc(f.size)}</span>`).join('')}</div>`).join('')}</div>
   ${w ? `<div class="composer ${mode === 'note' ? 'isnote' : ''}"><div class="modes">
@@ -136,21 +137,89 @@ function renderThread() {
       <button class="btn primary" id="send">${mode === 'note' ? 'Add note' : 'Send reply'}</button></div></div>` : '<div class="readonly">Your role is read-only. You can read tickets but not reply or change them.</div>'}`;
   const ms = $('#msgs'); ms.scrollTop = ms.scrollHeight;
 }
+const safeUrl = (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
+const money = (a, c) => (a === undefined || a === null || a === '' ? '' : `${esc(a)} ${esc(c || '')}`.trim());
+const dshort = (v) => (v ? new Date(v).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : '');
+const dtime = (v) => (v ? new Date(v).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+const TONE = { ok: 'ok', warning: 'warn', error: 'bad', info: '' };
+const chip = (text, tone) => `<span class="chip2 ${tone || ''}">${esc(String(text).replace(/_/g, ' '))}</span>`;
+const PLAN_TONE = { active: 'ok', trialing: '', past_due: 'bad', cancelled: 'warn', none: '' };
+const EV_TONE = { paid: 'ok', open: 'warn', failed: 'bad', refunded: 'warn' };
+const FAIL = { card_declined: 'Card declined', insufficient_funds: 'Not enough funds', expired_card: 'Card expired', authentication_failed: 'Authentication failed', other: 'Other reason' };
+
+function statusBanner(a) {
+  const st = a.health?.status; if (!st || st.state === 'operational') return '';
+  return `<div class="appstatus ${st.state}"><b>${esc(a.name)} is ${st.state === 'outage' ? 'having an outage' : 'degraded'}.</b> ${esc(st.message || '')}<span>Check this before you reply${a.health?.manifest?.statusPageUrl && safeUrl(a.health.manifest.statusPageUrl) ? ` · <a href="${esc(safeUrl(a.health.manifest.statusPageUrl))}" target="_blank" rel="noopener noreferrer">status page</a>` : ''}</span></div>`;
+}
+function billingView(d) {
+  const b = d.summary || {}, ev = d.events || [];
+  const burl = safeUrl(b.billing_admin_url);
+  return `<dl><dt>Plan</dt><dd>${esc(b.plan || '')} ${b.plan_status ? chip(b.plan_status, PLAN_TONE[b.plan_status]) : ''}</dd>
+    <dt>Billing</dt><dd>${esc(b.billing_period || 'none')}</dd><dt>Next renewal</dt><dd>${b.next_renewal_at ? dshort(b.next_renewal_at) : 'None'}</dd>
+    <dt>Amount due</dt><dd${b.amount_due && Number(b.amount_due) > 0 ? ' style="color:var(--crit);font-weight:500"' : ''}>${money(b.amount_due, b.currency) || '0.00'}</dd><dt>Pays by</dt><dd>${esc((b.payment_method_type || 'none').replace(/_/g, ' '))}</dd></dl>
+    <h3 class="sub">Invoices and payments</h3>
+    ${ev.length ? ev.map((e) => `<div class="evrow"><div><b>${esc(e.description || String(e.type).replace(/_/g, ' '))}</b> ${chip(e.status, EV_TONE[e.status])}</div>
+      <div class="evmeta">${dtime(e.occurred_at)}${e.amount ? ' · ' + money(e.amount, e.currency) : ''}${e.invoice_number ? ' · ' + esc(e.invoice_number) : ''}</div>
+      ${e.failure_reason ? `<div class="evmeta" style="color:var(--crit)">${esc(FAIL[e.failure_reason] || e.failure_reason)}</div>` : ''}</div>`).join('') : '<div class="envnote">No invoices or payments yet.</div>'}
+    <div class="envnote">Read only. Refunds, retries and changes are done in the app's own admin panel.${burl ? `<div style="margin-top:4px"><a href="${esc(burl)}" target="_blank" rel="noopener noreferrer">Open this user's billing in the app</a></div>` : ''}</div>`;
+}
+const AEV = { signup: 'Sign-up', sign_in: 'Sign-in', sign_in_failed: 'Sign-in failed', action: 'Action', error: 'Error', plan_change: 'Plan', payment: 'Payment', ticket: 'Support', other: 'Other' };
+function activityView(d) {
+  const ev = d.events || [];
+  return ev.length ? ev.map((e) => `<div class="evrow"><div>${chip(AEV[e.type] || e.type, e.outcome === 'failed' || e.type === 'error' || e.type === 'sign_in_failed' ? 'bad' : '')} ${esc(e.summary || '')}</div>
+    <div class="evmeta">${dtime(e.occurred_at)}${e.area ? ' · ' + esc(e.area) : ''}${e.device ? ' · ' + esc(e.device) : ''}${e.country ? ' · ' + esc(e.country) : ''}</div></div>`).join('')
+    + '<div class="envnote">Only the events the app chose to share. No IP addresses or exact locations.</div>' : '<div class="envnote">No recent activity.</div>';
+}
+function sectionsView(d) {
+  const secs = d.sections || [];
+  if (!secs.length) return '<div class="envnote">This app has no extra sections for this user.</div>';
+  return secs.map((x) => {
+    let body = '';
+    if (x.layout === 'summary') body = `<dl>${(x.items || []).map((i) => `<dt>${esc(i.label)}</dt><dd>${esc(i.value)}</dd>`).join('')}</dl>`;
+    else if (x.layout === 'metrics') body = `<div class="metrics">${(x.metrics || []).map((m) => `<div><b>${esc(m.value)}${m.unit ? ' ' + esc(m.unit) : ''}</b><span>${esc(m.label)}</span></div>`).join('')}</div>`;
+    else if (x.layout === 'table') body = `<div class="tscroll"><table class="mini"><thead><tr>${(x.columns || []).map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${(x.rows || []).slice(0, 50).map((r) => `<tr class="${TONE[r.status] || ''}">${(x.columns || []).map((c) => `<td>${esc(r[c.key] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    else if (x.layout === 'timeline') body = (x.events || []).map((e) => `<div class="evrow"><div><b>${esc(e.title)}</b></div><div class="evmeta">${dtime(e.at)}${e.detail ? ' · ' + esc(e.detail) : ''}</div></div>`).join('');
+    else body = '<div class="envnote">This layout is not supported yet.</div>';
+    const au = safeUrl(x.admin_url);
+    return `<h3 class="sub">${esc(x.title)}</h3>${body}${au ? `<div class="envnote"><a href="${esc(au)}" target="_blank" rel="noopener noreferrer">Open in the app</a></div>` : ''}`;
+  }).join('') + '<div class="envnote">Read only. This is what the app chose to share.</div>';
+}
+async function ensurePtab() {
+  const u = S.detail?.user; if (!u || S.ptab === 'info') return;
+  const key = u.id + '|' + S.ptab; if (S.pdata[key]) return;
+  S.pdata[key] = { loading: true }; renderPanel();
+  try { S.pdata[key] = await api('GET', `/users/${encodeURIComponent(u.id)}/${S.ptab}`); }
+  catch (e) { S.pdata[key] = { error: e.message }; }
+  if (S.detail?.user?.id === u.id) renderPanel();
+}
 function renderPanel() {
   const d = S.detail, el = $('#panel');
   if (!d) { el.innerHTML = '<h2>User</h2><div class="empty" style="padding:20px 0">User details appear here.</div>'; return; }
   const u = d.user, t = d.ticket, a = appBy(t.app), caps = Array.isArray(a.health?.capabilities) ? a.health.capabilities : null;
   if (!u) { el.innerHTML = '<h2>User</h2><div class="empty" style="padding:20px 0">The app has not returned this user yet.</div>'; return; }
-  const canAct = isWriter() && (!caps || caps.includes('users.actions'));
-  el.innerHTML = `<div style="display:flex;align-items:center"><h2 style="margin-left:0">User</h2><button class="btn sm closep" id="closep" style="margin-left:auto">Close</button></div>
-  <div class="prof"><div class="av">${esc((u.name || '?').split(' ').map((p) => p[0]).join('').slice(0, 2))}</div><div><b>${esc(u.name)}</b><div class="mono" style="color:var(--muted)">${esc(u.email)}</div></div></div>
-  <dl><dt>App</dt><dd>${esc(a.name)}</dd><dt>Plan</dt><dd>${esc(u.plan)}</dd><dt>Account</dt><dd>${esc(u.accountStatus)}</dd>
+  const canAct = isWriter() && (!caps || caps.includes('users.actions') || caps.includes('actions'));
+  const tabs = [['info', 'Profile']]; if (caps?.includes('billing')) tabs.push(['billing', 'Billing']); if (caps?.includes('activity')) tabs.push(['activity', 'Activity']); if (caps?.includes('sections')) tabs.push(['sections', 'Data']);
+  if (!tabs.some((x) => x[0] === S.ptab)) S.ptab = 'info';
+  const missing = caps ? ['billing', 'activity', 'sections'].filter((c) => !caps.includes(c)) : [];
+  let body;
+  if (S.ptab === 'info') body = `<dl><dt>App</dt><dd>${esc(a.name)}</dd><dt>Plan</dt><dd>${esc(u.plan)}</dd><dt>Account</dt><dd>${esc(u.accountStatus)}</dd>
     <dt>Joined</dt><dd>${u.createdAt ? new Date(u.createdAt).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : ''}</dd><dt>Last active</dt><dd>${u.lastActiveAt ? rel(u.lastActiveAt) + ' ago' : ''}</dd></dl>
   ${canAct ? '<div class="btnrow"><button class="btn" data-act="resend_verification">Resend verification</button><button class="btn" data-act="send_password_reset">Send password reset</button></div>'
     : `<div class="envnote">${isWriter() ? esc(a.name) + ' does not offer user actions through its API yet.' : ''}</div>`}
-  ${u.adminUrl ? `<div style="margin-top:8px;font-size:12px;color:var(--muted)">For anything else, open the user in the app's own admin panel:<div class="mono" style="word-break:break-all;margin-top:3px"><a href="${esc(u.adminUrl)}" target="_blank" rel="noopener noreferrer">${esc(u.adminUrl)}</a></div></div>` : ''}
+  ${safeUrl(u.adminUrl) ? `<div style="margin-top:8px;font-size:12px;color:var(--muted)">For anything else, open the user in the app's own admin panel:<div class="mono" style="word-break:break-all;margin-top:3px"><a href="${esc(safeUrl(u.adminUrl))}" target="_blank" rel="noopener noreferrer">${esc(u.adminUrl)}</a></div></div>` : ''}
+  ${missing.length ? `<div class="envnote" style="margin-top:8px">${esc(a.name)} does not share ${missing.map((m) => ({ billing: 'billing', activity: 'activity history', sections: 'app data' })[m]).join(', ')} yet.</div>` : ''}
   <h2 style="margin-left:0;margin-top:18px">Other tickets from this user</h2>
   ${d.otherTickets.length ? d.otherTickets.map((o) => `<button class="otherT" data-id="${esc(o.id)}"><div style="font-weight:500">${esc(o.subject)}</div><div style="font-size:12px;color:var(--muted)">${o.status} · ${rel(o.updatedAt)} ago</div></button>`).join('') : '<div style="color:var(--muted);font-size:13px">None.</div>'}`;
+  else {
+    const r = S.pdata[u.id + '|' + S.ptab];
+    body = !r || r.loading ? '<div class="envnote">Loading from ' + esc(a.name) + '…</div>' : r.error ? `<div class="envnote" style="color:var(--crit)">${esc(r.error)}</div>` : r.available === false ? `<div class="envnote">${esc(r.reason)}</div>`
+      : S.ptab === 'billing' ? billingView(r) : S.ptab === 'activity' ? activityView(r) : sectionsView(r);
+  }
+  el.innerHTML = `<div style="display:flex;align-items:center"><h2 style="margin-left:0">User</h2><button class="btn sm closep" id="closep" style="margin-left:auto">Close</button></div>
+  <div class="prof"><div class="av">${esc((u.name || '?').split(' ').map((p) => p[0]).join('').slice(0, 2))}</div><div><b>${esc(u.name)}</b><div class="mono" style="color:var(--muted)">${esc(u.email)}</div></div></div>
+  ${tabs.length > 1 ? `<div class="ptabs">${tabs.map(([k, l]) => `<button class="ptab" data-ptab="${k}" aria-selected="${S.ptab === k}">${l}</button>`).join('')}</div>` : ''}
+  ${body}`;
+  ensurePtab();
 }
 function renderAll() { renderRail(); renderTabs(); renderList(); renderThread(); renderPanel(); renderNav(); }
 
@@ -189,6 +258,7 @@ document.addEventListener('click', async (e) => {
   const row = T.closest('[data-id]'); if (row) { openTicket(row.dataset.id); return; }
   const us = T.closest('[data-user]'); if (us) { S.q = us.dataset.user; $('#q').value = S.q; S.apps.clear(); S.status = 'all'; await loadTickets(); setView('inbox'); const f = visible()[0]; if (f) await openTicket(f.id); else renderAll(); return; }
   const mode = T.closest('[data-mode]'); if (mode) { if ($('#draft')) S.drafts[S.sel] = $('#draft').value; S.mode = mode.dataset.mode; renderThread(); $('#draft').focus(); return; }
+  const pt = T.closest('[data-ptab]'); if (pt) { S.ptab = pt.dataset.ptab; renderPanel(); return; }
   const act = T.closest('[data-act]');
   if (act && S.detail?.user) { const r = await attempt(() => api('POST', `/users/${encodeURIComponent(S.detail.user.id)}/actions`, { action: act.dataset.act })); if (r) toast('Done. The app was asked to ' + act.dataset.act.replace(/_/g, ' ') + '.'); return; }
   const d = T.closest('[data-do]'); if (d) { const i = d.dataset.do.indexOf(':'); doAction(i < 0 ? d.dataset.do : d.dataset.do.slice(0, i), i < 0 ? '' : d.dataset.do.slice(i + 1)); return; }
@@ -302,7 +372,7 @@ const pageUsers = () => head('Users', 'People the Nexus has seen in tickets, acr
   <div class="tw"><table class="t"><thead><tr><th>Name</th><th>Email</th><th>App</th><th>Plan</th><th>Account</th><th>Last active</th><th>Tickets</th></tr></thead><tbody id="utbody">${userRows()}</tbody></table></div>`;
 
 const ENDPOINTS = [['tickets.list', 'GET /tickets', true], ['tickets.get', 'GET /tickets/{id}', true], ['messages.create', 'POST /tickets/{id}/messages', true], ['tickets.update', 'PATCH /tickets/{id}', true], ['users.get', 'GET /users/{id}', true],
-  ['users.search', 'GET /users', true], ['users.tickets', 'GET /users/{id}/tickets', true], ['health', 'GET /health', true], ['users.actions', 'POST /users/{id}/actions', false], ['users.activity', 'GET /users/{id}/activity', false]];
+  ['users.search', 'GET /users', true], ['users.tickets', 'GET /users/{id}/tickets', true], ['health', 'GET /health', true], ['users.actions', 'POST /users/{id}/actions', false], ['users.activity', 'GET /users/{id}/activity', false], ['billing', 'GET /users/{id}/billing', false], ['sections', 'GET /users/{id}/sections', false]];
 function pageApps() {
   const apps = S.boot.apps, hasDemo = apps.some((a) => a.mock);
   const cards = apps.map((a) => {
@@ -314,7 +384,7 @@ function pageApps() {
       <dl style="margin-top:10px"><dt>Support API</dt><dd class="mono" style="word-break:break-all">${esc(a.baseUrl || 'not set')}</dd><dt>API key</dt><dd class="mono">${esc(a.keyHint || 'not set')}</dd>
       <dt>Webhook URL</dt><dd class="mono" style="word-break:break-all">${esc(a.webhookUrl)}</dd><dt>Latency</dt><dd>${h ? h.latencyMs + ' ms' : 'unknown'}</dd>
       <dt>Last webhook</dt><dd>${h?.lastWebhookAt ? rel(h.lastWebhookAt) + ' ago' : 'none yet'}</dd><dt>Last sync</dt><dd>${a.lastSync ? rel(a.lastSync) + ' ago' : 'never'}</dd>
-      <dt>Spec coverage</dt><dd>${ready} of ${ENDPOINTS.length} endpoints</dd>${h?.error ? `<dt>Problem</dt><dd style="color:var(--crit)">${esc(h.error)}</dd>` : ''}${h?.syncError ? `<dt>Ticket sync problem</dt><dd style="color:var(--crit)">${esc(h.syncError)}</dd>` : h?.syncCount !== null && h?.syncCount !== undefined ? `<dt>Tickets loaded</dt><dd>${h.syncCount} on the last sync</dd>` : ''}</dl>
+      ${h?.status ? `<dt>App status</dt><dd>${chip(h.status.state, h.status.state === 'operational' ? 'ok' : h.status.state === 'outage' ? 'bad' : 'warn')} ${esc(h.status.message || '')}</dd>` : ''}<dt>Spec coverage</dt><dd>${ready} of ${ENDPOINTS.length} endpoints</dd>${h?.error ? `<dt>Problem</dt><dd style="color:var(--crit)">${esc(h.error)}</dd>` : ''}${h?.syncError ? `<dt>Ticket sync problem</dt><dd style="color:var(--crit)">${esc(h.syncError)}</dd>` : h?.syncCount !== null && h?.syncCount !== undefined ? `<dt>Tickets loaded</dt><dd>${h.syncCount} on the last sync</dd>` : ''}</dl>
       <details><summary>Endpoint checklist</summary><div class="ep">${eps}</div></details>
       ${isAdmin() ? `<div class="btnrow"><button class="btn sm" data-do="test:${a.key}">Test connection</button><button class="btn sm" data-do="syncnow:${a.key}">Sync tickets now</button><button class="btn sm" data-do="editapp:${a.key}">Edit or replace key</button><button class="btn sm" data-do="secret:${a.key}">Webhook secret</button></div>` : ''}</section>`;
   }).join('');

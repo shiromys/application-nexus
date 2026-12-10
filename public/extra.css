@@ -9,3 +9,17 @@
 .readonly{padding:12px 16px;color:var(--muted);border-top:1px solid var(--line);font-size:13px}
 .st-bad{background:#fde7e4;color:var(--crit)}
 @media (max-width:1700px){.top .who,.top .sample{display:none}.top .search{max-width:260px}}
+
+.chip2{display:inline-block;font-size:11px;padding:1px 7px;border-radius:9px;background:var(--panel2);border:1px solid var(--line);color:var(--muted);text-transform:capitalize;vertical-align:1px}
+.chip2.ok{color:var(--ok);border-color:var(--ok)}.chip2.warn{color:var(--warn);border-color:var(--warn)}.chip2.bad{color:var(--crit);border-color:var(--crit)}
+.ptabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:4px 0 10px}
+.ptab{border:0;background:none;padding:6px 8px;color:var(--muted);border-bottom:2px solid transparent;font:inherit}
+.ptab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent);font-weight:500}
+.sub{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:14px 0 6px;font-weight:600}
+.evrow{padding:7px 0;border-top:1px solid var(--line);font-size:13px}.evmeta{font-size:12px;color:var(--muted);margin-top:2px}
+.appstatus{margin:8px 0;padding:8px 10px;border-radius:6px;font-size:13px;border:1px solid var(--warn);background:var(--note);color:var(--ink)}
+.appstatus.outage{border-color:var(--crit)}.appstatus span{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.metrics{display:flex;gap:8px;flex-wrap:wrap}.metrics div{flex:1;min-width:70px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+.metrics b{display:block;font-size:16px}.metrics span{font-size:11px;color:var(--muted)}
+.tscroll{overflow-x:auto}table.mini{width:100%;border-collapse:collapse;font-size:12px}table.mini th{text-align:left;color:var(--muted);font-weight:500;padding:4px 6px 4px 0}
+table.mini td{padding:4px 6px 4px 0;border-top:1px solid var(--line)}table.mini tr.warn td{color:var(--warn)}table.mini tr.bad td{color:var(--crit)}table.mini tr.ok td:last-child{color:var(--ok)}

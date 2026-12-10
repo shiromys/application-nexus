@@ -73,7 +73,7 @@ const run = async (sql, ...a) => { const r = await q(sql, a); return { changes: 
 
 async function init() {
   await pool.query(SCHEMA);
-  for (const col of ['sync_error TEXT', 'sync_count INTEGER', 'synced_at TEXT']) await pool.query(`ALTER TABLE app_health ADD COLUMN IF NOT EXISTS ${col}`);
+  for (const col of ['sync_error TEXT', 'sync_count INTEGER', 'synced_at TEXT', 'app_status TEXT', 'manifest TEXT']) await pool.query(`ALTER TABLE app_health ADD COLUMN IF NOT EXISTS ${col}`);
 }
 
 async function audit(who, app, action, ref) {

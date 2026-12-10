@@ -22,6 +22,7 @@ const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch
 const wrapFn = (f) => (typeof f === 'function' && f.length < 4 ? (req, res, next) => Promise.resolve(f(req, res, next)).catch((e) => ah(() => { throw e; })(req, res, next)) : f);
 for (const r of [api, webhooks]) for (const m of ['get', 'post', 'put', 'patch', 'delete', 'use']) { const o = r[m].bind(r); r[m] = (...a) => o(...a.map(wrapFn)); }
 const capList = (raw) => { let v = null; try { v = JSON.parse(raw || 'null'); } catch { /* ignore */ } return Array.isArray(v) ? v : (v && typeof v === 'object' ? Object.keys(v).filter((k) => v[k]) : []); };
+const parseJ = (x) => { try { return x ? JSON.parse(x) : null; } catch { return null; } };
 const splitId = esc.splitId;
 const tid = (app, ext) => `${app}-${ext}`;
 
@@ -77,7 +78,7 @@ async function appsView(agent) {
     const h = await get('SELECT * FROM app_health WHERE app = ?', a.key);
     const c = await get("SELECT COUNT(*) AS n, SUM(unread) AS u FROM tickets WHERE app = ? AND status IN ('open','pending')", a.key);
     return { key: a.key, name: a.name, hue: a.hue, enabled: a.enabled, configured: a.configured, mock: a.mock, baseUrl: a.baseUrl ? a.baseUrl.replace(/\/\/[^/@]*@/, '//') : '', keyHint: a.keyHint, webhookUrl: `${env.PUBLIC_URL}/webhooks/${a.key}`,
-      health: h ? { ok: !!h.ok, latencyMs: h.latency_ms, checkedAt: h.checked_at, error: h.error, syncError: h.sync_error, syncCount: h.sync_count, capabilities: capList(h.capabilities), lastWebhookAt: h.last_webhook_at } : null,
+      health: h ? { ok: !!h.ok, latencyMs: h.latency_ms, checkedAt: h.checked_at, error: h.error, syncError: h.sync_error, syncCount: h.sync_count, capabilities: capList(h.capabilities), lastWebhookAt: h.last_webhook_at, status: parseJ(h.app_status), manifest: parseJ(h.manifest) } : null,
       openCount: c.n || 0, unreadCount: c.u || 0, calls: adapter.stats[a.key]?.calls || 0, errors: adapter.stats[a.key]?.errors || 0,
       lastSync: (await get('SELECT last_sync FROM sync_state WHERE app = ?', a.key))?.last_sync || null };
   }));
@@ -170,6 +171,26 @@ api.post('/users/:id/actions', A.canWrite, ah(async (req, res) => {
   await audit(req.agent.name, app, `User action: ${action.replace(/_/g, ' ')}`, `${app}:${ext}`);
   res.json({ ok: true });
 }));
+
+// Phase B: billing, activity (digital footprint) and app-specific sections. Read live from the app on each
+// request, never stored. Every view is written to the audit log, as the spec promises the app teams.
+const PB = {
+  billing: { cap: 'billing', label: 'billing', load: async (a, id) => ({ summary: await adapter.getBilling(a, id), events: await adapter.getBillingEvents(a, id).catch(() => []) }) },
+  activity: { cap: 'activity', label: 'activity history', load: async (a, id) => ({ events: await adapter.getActivity(a, id) }) },
+  sections: { cap: 'sections', label: 'app sections', load: async (a, id) => ({ sections: await adapter.getSections(a, id) }) }
+};
+for (const [path, def] of Object.entries(PB)) {
+  api.get(`/users/:id/${path}`, ah(async (req, res) => {
+    const i = req.params.id.indexOf(':'); const app = req.params.id.slice(0, i), ext = req.params.id.slice(i + 1);
+    if (!byKey[app] || !A.canSeeApp(req.agent, app)) return res.status(404).json({ error: 'User not found.' });
+    const h = await get('SELECT capabilities FROM app_health WHERE app = ?', app);
+    const caps = h ? capList(h.capabilities) : null;
+    if (caps && !caps.includes(def.cap)) return res.json({ available: false, reason: `${byKey[app].name} does not offer ${def.label} through its API yet.` });
+    const data = await def.load(byKey[app], ext);
+    await audit(req.agent.name, app, `Viewed ${def.label}`, `${app}:${ext}`);
+    res.json(Object.assign({ available: true }, data));
+  }));
+}
 
 // ---------- apps ----------
 api.get('/apps', async (req, res) => res.json({ apps: await appsView(req.agent) }));
@@ -326,6 +347,16 @@ webhooks.post('/:app', async (req, res) => {
     await run(`INSERT INTO app_health (app, last_webhook_at) VALUES (?,?) ON CONFLICT(app) DO UPDATE SET last_webhook_at = excluded.last_webhook_at`, a.key, new Date().toISOString());
     const { event, ticket_id } = req.body || {};
     if (['ticket.created', 'ticket.updated', 'message.created'].includes(event) && ticket_id) await sync.syncTicket(a, String(ticket_id));
+    if (event === 'user.deleted' && req.body.user_id) {
+      // Spec v4: the Nexus removes everything it holds about the person. Escalation records and the audit log stay,
+      // because they hold ticket numbers and staff actions, not the person's messages.
+      const uid = String(req.body.user_id);
+      const ts = await all('SELECT ext_id FROM tickets WHERE app = ? AND user_ext_id = ?', a.key, uid);
+      for (const t of ts) await run('DELETE FROM messages WHERE app = ? AND ext_id = ?', a.key, t.ext_id);
+      await run('DELETE FROM tickets WHERE app = ? AND user_ext_id = ?', a.key, uid);
+      await run('DELETE FROM users WHERE app = ? AND ext_id = ?', a.key, uid);
+      await audit('Nexus (automatic)', a.key, `Removed a deleted user and ${ts.length} ticket(s) from the Nexus, as the app reported`, `${a.key}:${uid}`);
+    }
   } catch (e) { console.warn(`[webhook ${a.key}] ${e.message}`); }
 });
 

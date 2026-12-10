@@ -15,6 +15,9 @@ const STATE_FILE = path.join(path.dirname(env.DB_FILE), 'mock-state.json');
 const ALL_CAPS = ['tickets.list', 'tickets.get', 'messages.create', 'tickets.update', 'users.get', 'users.search', 'users.tickets', 'health', 'users.actions', 'users.activity'];
 // What each pretend app does NOT offer yet (so the Apps page shows realistic gaps).
 const MISSING = { ira: [], rba: ['users.activity'], rev: [], sla: ['users.activity'], ios: ['users.actions', 'users.activity'], chw: ['users.actions', 'users.activity'], ach: [], blm: ['users.search', 'users.activity'] };
+const NO_BILLING = ['ios'], NO_SECTIONS = ['chw', 'sla', 'rba', 'ios'];
+const STATUS = { rev: { state: 'degraded', message: 'Bulk validation jobs are running slowly. We are working on it.' }, blm: { state: 'outage', message: 'SSO sign-in is failing for some organisations.' },
+  ira: { state: 'operational', message: '' }, rba: { state: 'operational', message: '' }, sla: { state: 'operational', message: '' }, chw: { state: 'operational', message: '' }, ach: { state: 'operational', message: '' } }; // ios has no /status on purpose
 const SLOW = { ios: 1100 }; // artificial health-check delay in ms
 
 const ago = (m) => new Date(Date.now() - m * 60000).toISOString();
@@ -62,6 +65,50 @@ const TICKETS = [
   ['rev', 'u5', 'Credits top-up not visible', 'resolved', 'normal', 'email', null, [['user', 4000, 'I bought 50k credits but the balance did not change.'], ['reply', 3950, 'Credits were delayed by a payment check. They are on your account now.']]],
   ['ira', 'u1', 'Update billing address', 'resolved', 'low', 'form', null, [['user', 6000, 'Please change my billing address to the one on the attached form.'], ['reply', 5900, 'Updated. Your next invoice will use the new address.']]]
 ];
+
+
+// ---- sample data for billing, activity and sections (Phase B, spec v4 sections 3, 4 and 9) ----
+const PRICE = { Pro: '29.00', Growth: '49.00', Starter: '15.00', Business: '99.00', Firm: '149.00', Team: '79.00', Annual: '120.00', Monthly: '12.00', 'Org plan': '250.00' };
+const planStatus = (u) => (u.plan === 'Free' ? 'none' : u.account_status === 'trial' ? 'trialing' : u.id === 'u3' ? 'past_due' : 'active');
+function billingFor(appKey, u) {
+  const ps = planStatus(u), paid = ps !== 'none' && ps !== 'trialing';
+  const price = PRICE[u.plan] || '0.00';
+  return { user_id: u.id, plan: u.plan, plan_status: ps, billing_period: u.plan === 'Annual' ? 'yearly' : paid || ps === 'trialing' ? 'monthly' : 'none',
+    next_renewal_at: paid ? ago(-20 * 1440) : ps === 'trialing' ? ago(-8 * 1440) : null, current_period_end: paid ? ago(-20 * 1440) : null,
+    amount_due: ps === 'past_due' ? price : '0.00', currency: 'USD', payment_method_type: ps === 'none' ? 'none' : paid ? 'card' : 'none',
+    billing_admin_url: `https://admin.${slug(demoName(appKey))}.example/billing/${u.id}` };
+}
+function billingEventsFor(u) {
+  const price = PRICE[u.plan] || '0.00', ps = planStatus(u); if (ps === 'none' || ps === 'trialing') return [];
+  const ev = []; const mk = (type, daysAgo, status, extra) => ev.push(Object.assign({ id: `${u.id}-b${ev.length}`, type, occurred_at: ago(daysAgo * 1440), amount: price, currency: 'USD', status, invoice_number: null, description: `${u.plan} plan, ${u.plan === 'Annual' ? 'yearly' : 'monthly'}`, failure_reason: null }, extra || {}));
+  if (u.id === 'u3') { mk('payment_failed', 2, 'failed', { failure_reason: 'card_declined', invoice_number: 'INV-3041' }); mk('invoice_created', 2, 'open', { invoice_number: 'INV-3041' }); }
+  if (u.id === 'u13') { mk('payment_succeeded', 1, 'paid', { invoice_number: 'INV-5520' }); mk('invoice_created', 1, 'paid', { invoice_number: 'INV-5520' }); }
+  else { mk('payment_succeeded', ps === 'past_due' ? 32 : 10, 'paid', { invoice_number: 'INV-2' + u.id.slice(1).padStart(3, '0') }); }
+  mk('plan_changed', 120, 'paid', { amount: '0.00', description: `Changed to ${u.plan}` });
+  return ev.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+}
+function activityFor(u) {
+  const ev = []; const mk = (type, m, summary, area, outcome, device) => ev.push({ id: `${u.id}-a${ev.length}`, type, occurred_at: ago(m), summary, area: area || null, outcome: outcome || null, device: device || 'Chrome on Windows', country: 'US' });
+  mk('sign_in', 12, 'Signed in', 'Account', 'success');
+  if (u.id === 'u1') { mk('action', 95, 'Exported a resume as PDF', 'Export', 'success'); mk('error', 96, 'Export layout check failed on template v3', 'Export', 'failed'); mk('action', 140, 'Edited the skills section', 'Editor', 'success'); }
+  if (u.id === 'u3') { mk('error', 60, 'Day 2 email in "Product Managers" was not sent', 'Campaigns', 'failed'); mk('payment', 2880, 'Payment declined by the card issuer', 'Billing', 'failed'); }
+  if (u.id === 'u5') { mk('action', 200, 'Started a validation job of 48,000 rows', 'Bulk validation', 'success'); mk('error', 180, 'Job stopped updating at 62%', 'Bulk validation', 'failed'); }
+  if (u.id === 'u14') { mk('sign_in_failed', 24, 'Sign-in failed after the SSO redirect', 'SSO', 'failed', 'Safari on macOS'); mk('sign_in_failed', 26, 'Sign-in failed after the SSO redirect', 'SSO', 'failed', 'Chrome on Windows'); }
+  if (u.id === 'u12') { mk('action', 78, 'Completed course "Prompt Engineering Basics"', 'Courses', 'success'); mk('ticket', 75, 'Opened a support ticket', 'Support'); }
+  mk('plan_change', 5000, `Plan set to ${u.plan}`, 'Billing', 'success'); mk('signup', Math.round((Date.now() - new Date(u.created_at)) / 60000), 'Created the account', 'Account', 'success');
+  return ev.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+}
+const SEC = {
+  ira: (u) => [{ id: 'usage', title: 'Resume usage', layout: 'summary', items: [{ label: 'Resumes created', value: u.plan === 'Free' ? '3' : '14' }, { label: 'Exports this month', value: u.id === 'u1' ? '6' : '1' }, { label: 'Default template', value: u.id === 'u1' ? 'Template v3' : 'Classic' }] }],
+  rev: (u) => [{ id: 'credits', title: 'Usage and credits', layout: 'summary', items: [{ label: 'Credits left', value: u.id === 'u5' ? '2,140' : '300' }, { label: 'Rows validated this month', value: u.id === 'u5' ? '112,400' : '260' }, { label: 'API access', value: u.account_status === 'trial' ? 'Not included in trial' : 'Enabled' }] },
+    { id: 'jobs', title: 'Recent jobs', layout: 'table', columns: [{ key: 'job', label: 'Job' }, { key: 'rows', label: 'Rows' }, { key: 'state', label: 'State' }], rows: u.id === 'u5' ? [{ job: 'Q4 customer list', rows: '48,000', state: 'Stuck at 62%', status: 'error' }, { job: 'Webinar leads', rows: '6,200', state: 'Completed', status: 'ok' }] : [{ job: 'Test list', rows: '120', state: 'Completed', status: 'ok' }] }],
+  ach: (u) => [{ id: 'enrol', title: 'Access and enrollments', layout: 'table', columns: [{ key: 'course', label: 'Course' }, { key: 'access', label: 'Access' }, { key: 'started', label: 'Started' }], rows: [{ course: 'Prompt Engineering Basics', access: 'Full', started: '2026-11-02' }, { course: 'AI for Operations', access: u.id === 'u13' ? 'Subscription' : 'Full', started: '2026-11-20' }] },
+    { id: 'progress', title: 'Progress', layout: 'table', columns: [{ key: 'course', label: 'Course' }, { key: 'pct', label: 'Complete' }, { key: 'cert', label: 'Certificate' }], rows: u.id === 'u12' ? [{ course: 'Prompt Engineering Basics', pct: '100%', cert: 'Not issued', status: 'warning' }, { course: 'AI for Operations', pct: '35%', cert: 'n/a' }] : [{ course: 'Prompt Engineering Basics', pct: '20%', cert: 'n/a' }] }],
+  blm: (u) => [{ id: 'enrol', title: 'Organisation and learners', layout: 'metrics', metrics: [{ label: 'Learners', value: u.id === 'u14' ? '212' : '84' }, { label: 'Active this week', value: u.id === 'u14' ? '139' : '40' }, { label: 'SSO errors today', value: u.id === 'u14' ? '31' : '0' }] },
+    { id: 'events', title: 'Recent platform events', layout: 'timeline', events: u.id === 'u14' ? [{ at: ago(25), title: 'SSO redirect errors started', detail: 'Error after redirect for 31 learners' }, { at: ago(2880), title: 'Bulk enrol of 40 learners', detail: 'Completed' }] : [{ at: ago(900), title: 'Bulk enrol rejected', detail: 'Row 14 had a trailing space' }] }]
+};
+const manifestFor = (k) => ({ app_name: demoName(k), user_label: { ach: 'student', blm: 'organisation', rev: 'account' }[k] || 'user', spec_version: '1', capabilities: { billing: !NO_BILLING.includes(k), activity: has(k, 'users.activity'), sections: !!SEC[k] && !NO_SECTIONS.includes(k), actions: has(k, 'users.actions') },
+  sections: !NO_SECTIONS.includes(k) && SEC[k] ? SEC[k]({ id: 'x', account_status: 'active', plan: 'Pro' }).map((x) => ({ id: x.id, title: x.title, layout: x.layout })) : [], admin_url: `https://admin.${slug(demoName(k))}.example`, status_page_url: null });
 
 function seedState() {
   const st = { seq: 1000, idem: {}, apps: {} };
@@ -138,6 +185,15 @@ function start() {
     res.json({ ok: true });
   });
 
+  app.post('/mock/:app/users/:id/delete', async (req, res) => {
+    const st = state.apps[req.params.app]; if (!st?.users[req.params.id]) return err(res, 404, 'not_found', 'Unknown user');
+    delete st.users[req.params.id]; st.tickets = st.tickets.filter((t) => t.user_id !== req.params.id); save();
+    const body = JSON.stringify({ event: 'user.deleted', app: req.params.app, user_id: req.params.id, at: new Date().toISOString() });
+    const sig = crypto.createHmac('sha256', mockSecret(req.params.app)).update(body).digest('hex');
+    await fetch(`http://127.0.0.1:${env.PORT}/webhooks/${req.params.app}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Signature': sig }, body }).catch(() => {});
+    res.json({ ok: true });
+  });
+
   // --- the Support API from the integration spec ---
   const r = express.Router({ mergeParams: true });
   r.use((req, res, next) => {
@@ -150,7 +206,7 @@ function start() {
 
   r.get('/health', async (req, res) => {
     if (SLOW[req.appKey]) await new Promise((ok) => setTimeout(ok, SLOW[req.appKey]));
-    res.json({ status: 'ok', version: '1', app: demoName(req.appKey), capabilities: ALL_CAPS.filter((c) => has(req.appKey, c)) });
+    res.json({ status: 'ok', version: '1', app: demoName(req.appKey), capabilities: ALL_CAPS.filter((c) => has(req.appKey, c)).concat([].concat(NO_BILLING.includes(req.appKey) ? [] : ['billing'], has(req.appKey, 'users.activity') ? ['activity'] : [], SEC[req.appKey] && !NO_SECTIONS.includes(req.appKey) ? ['sections'] : [])) });
   });
   r.get('/tickets', need('tickets.list'), (req, res) => {
     let list = req.st.tickets.slice();
@@ -208,7 +264,13 @@ function start() {
     if (!['resend_verification', 'send_password_reset'].includes(a)) return err(res, 400, 'validation_failed', 'unknown action');
     console.log(`[mock ${req.appKey}] ${a} queued for ${u.email}`); res.status(202).json({ status: 'queued' });
   });
-  r.get('/users/:id/activity', need('users.activity'), (req, res) => res.json({ items: [{ at: ago(30), event: 'signed_in' }, { at: ago(32), event: 'viewed_dashboard' }] }));
+  const userOr404 = (req, res) => req.st.users[req.params.id] || (err(res, 404, 'not_found', 'User not found'), null);
+  r.get('/users/:id/activity', need('users.activity'), (req, res) => { const u = userOr404(req, res); if (u) res.json({ items: activityFor(u), next_cursor: null }); });
+  r.get('/users/:id/billing', (req, res) => { if (NO_BILLING.includes(req.appKey)) return err(res, 404, 'not_found', 'This app does not offer that yet'); const u = userOr404(req, res); if (u) res.json(billingFor(req.appKey, u)); });
+  r.get('/users/:id/billing/events', (req, res) => { if (NO_BILLING.includes(req.appKey)) return err(res, 404, 'not_found', 'This app does not offer that yet'); const u = userOr404(req, res); if (u) res.json({ items: billingEventsFor(u), next_cursor: null }); });
+  r.get('/users/:id/sections', (req, res) => { if (!SEC[req.appKey] || NO_SECTIONS.includes(req.appKey)) return err(res, 404, 'not_found', 'This app does not offer that yet'); const u = userOr404(req, res); if (u) res.json({ sections: SEC[req.appKey](u).map((x) => Object.assign({ admin_url: u.admin_url }, x)) }); });
+  r.get('/manifest', (req, res) => res.json(manifestFor(req.appKey)));
+  r.get('/status', (req, res) => (STATUS[req.appKey] ? res.json(Object.assign({ updated_at: ago(15) }, STATUS[req.appKey])) : err(res, 404, 'not_found', 'This app does not offer that yet')));
   app.use('/:app/support/v1', r);
 
   return new Promise((ok) => {

@@ -77,10 +77,18 @@ async function checkHealth(app) {
   if (!app.enabled) return;
   const t0 = Date.now();
   let ok = 0, caps = null, error = null;
-  try { const h = await adapter.health(app); if (!h || typeof h !== 'object') throw new Error(`${app.name} answered GET /health with an empty or non-JSON reply. The address is probably not the Support API root, or the app has not built the endpoints in the integration spec yet.`); ok = h.status === 'ok' ? 1 : 0; caps = Array.isArray(h.capabilities) ? h.capabilities : (h.capabilities && typeof h.capabilities === 'object' ? Object.keys(h.capabilities).filter((k) => h.capabilities[k]) : []); } catch (e) { error = e.message; }
-  await run(`INSERT INTO app_health (app, checked_at, ok, latency_ms, capabilities, error) VALUES (?,?,?,?,?,?)
-       ON CONFLICT(app) DO UPDATE SET checked_at=excluded.checked_at, ok=excluded.ok, latency_ms=excluded.latency_ms, capabilities=excluded.capabilities, error=excluded.error`,
-  app.key, new Date().toISOString(), ok, Date.now() - t0, JSON.stringify(caps), error);
+  let status = null, manifest = null;
+  try { const h = await adapter.health(app); if (!h || typeof h !== 'object') throw new Error(`${app.name} answered GET /health with an empty or non-JSON reply. The address is probably not the Support API root, or the app has not built the endpoints in the integration spec yet.`); ok = h.status === 'ok' ? 1 : 0; caps = Array.isArray(h.capabilities) ? h.capabilities : (h.capabilities && typeof h.capabilities === 'object' ? Object.keys(h.capabilities).filter((k) => h.capabilities[k]) : []);
+    // spec v4 flags -> the older endpoint names the Apps page uses
+    if (caps.includes('actions') && !caps.includes('users.actions')) caps.push('users.actions');
+    if (caps.includes('activity') && !caps.includes('users.activity')) caps.push('users.activity');
+    // optional extras: status and manifest. Failure here never marks the app as down.
+    status = await adapter.getStatus(app).then((s) => (s && ['operational', 'degraded', 'outage'].includes(s.state) ? { state: s.state, message: String(s.message || '').slice(0, 300), updatedAt: s.updated_at || null } : null)).catch(() => null);
+    manifest = caps.includes('sections') || caps.includes('billing') ? await adapter.getManifest(app).then((m) => (m && typeof m === 'object' ? { userLabel: m.user_label || null, adminUrl: m.admin_url || null, statusPageUrl: m.status_page_url || null, sections: Array.isArray(m.sections) ? m.sections.map((x) => ({ id: x.id, title: x.title, layout: x.layout })) : [] } : null)).catch(() => null) : null;
+  } catch (e) { error = e.message; }
+  await run(`INSERT INTO app_health (app, checked_at, ok, latency_ms, capabilities, error, app_status, manifest) VALUES (?,?,?,?,?,?,?,?)
+       ON CONFLICT(app) DO UPDATE SET checked_at=excluded.checked_at, ok=excluded.ok, latency_ms=excluded.latency_ms, capabilities=excluded.capabilities, error=excluded.error, app_status=excluded.app_status, manifest=excluded.manifest`,
+  app.key, new Date().toISOString(), ok, Date.now() - t0, JSON.stringify(caps), error, status ? JSON.stringify(status) : null, manifest ? JSON.stringify(manifest) : null);
 }
 
 const lastLogged = {};

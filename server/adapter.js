@@ -86,5 +86,12 @@ module.exports = {
   patchTicket: (app, id, body, opts) => call(app, 'PATCH', `/tickets/${encodeURIComponent(id)}`, { body, ...opts }),
   getUser: (app, id) => call(app, 'GET', `/users/${encodeURIComponent(id)}`),
   userAction: (app, id, body, opts) => call(app, 'POST', `/users/${encodeURIComponent(id)}/actions`, { body, ...opts }),
+  // Phase B: read-only extras from spec v4. Read live on request, never stored in the Nexus.
+  getBilling: (app, id) => call(app, 'GET', `/users/${encodeURIComponent(id)}/billing`),
+  getBillingEvents: async (app, id) => { const d = await call(app, 'GET', `/users/${encodeURIComponent(id)}/billing/events`, { query: { limit: 25 } }); return Array.isArray(d) ? d : d?.items || []; },
+  getActivity: async (app, id) => { const d = await call(app, 'GET', `/users/${encodeURIComponent(id)}/activity`, { query: { limit: 50 } }); return Array.isArray(d) ? d : d?.items || []; },
+  getSections: async (app, id) => { const d = await call(app, 'GET', `/users/${encodeURIComponent(id)}/sections`); return Array.isArray(d) ? d : d?.sections || d?.items || []; },
+  getManifest: (app) => call(app, 'GET', '/manifest'),
+  getStatus: (app) => call(app, 'GET', '/status'),
   newKey: () => crypto.randomUUID()
 };
