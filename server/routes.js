@@ -21,6 +21,7 @@ const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch
 });
 const wrapFn = (f) => (typeof f === 'function' && f.length < 4 ? (req, res, next) => Promise.resolve(f(req, res, next)).catch((e) => ah(() => { throw e; })(req, res, next)) : f);
 for (const r of [api, webhooks]) for (const m of ['get', 'post', 'put', 'patch', 'delete', 'use']) { const o = r[m].bind(r); r[m] = (...a) => o(...a.map(wrapFn)); }
+const capList = (raw) => { let v = null; try { v = JSON.parse(raw || 'null'); } catch { /* ignore */ } return Array.isArray(v) ? v : (v && typeof v === 'object' ? Object.keys(v).filter((k) => v[k]) : []); };
 const splitId = esc.splitId;
 const tid = (app, ext) => `${app}-${ext}`;
 
@@ -56,13 +57,27 @@ api.get('/me', async (req, res) => { const a = await A.loadAgent(req); a ? res.j
 api.use(A.required);
 api.use((req, res, next) => { if (req.method !== 'GET' && req.get('X-Requested-With') !== 'nexus') return res.status(403).json({ error: 'Blocked request.' }); next(); });
 
+// ---------- your own account ----------
+api.patch('/me', async (req, res) => {
+  const name = String(req.body.name || '').trim().slice(0, 60);
+  if (!name) return res.status(400).json({ error: 'Enter your name.' });
+  await run('UPDATE agents SET name = ? WHERE id = ?', name, req.agent.id);
+  await audit(name, '', 'Changed own display name');
+  res.json({ me: Object.assign({}, req.agent, { name }) });
+});
+api.post('/sessions/revoke', async (req, res) => {
+  await run('DELETE FROM sessions WHERE agent_id = ?', req.agent.id);
+  await audit(req.agent.name, '', 'Signed out of all devices');
+  res.json({ ok: true });
+});
+
 // ---------- first load ----------
 async function appsView(agent) {
   return Promise.all(APPS.filter((a) => A.canSeeApp(agent, a.key)).map(async (a) => {
     const h = await get('SELECT * FROM app_health WHERE app = ?', a.key);
     const c = await get("SELECT COUNT(*) AS n, SUM(unread) AS u FROM tickets WHERE app = ? AND status IN ('open','pending')", a.key);
     return { key: a.key, name: a.name, hue: a.hue, enabled: a.enabled, configured: a.configured, mock: a.mock, baseUrl: a.baseUrl ? a.baseUrl.replace(/\/\/[^/@]*@/, '//') : '', keyHint: a.keyHint, webhookUrl: `${env.PUBLIC_URL}/webhooks/${a.key}`,
-      health: h ? { ok: !!h.ok, latencyMs: h.latency_ms, checkedAt: h.checked_at, error: h.error, syncError: h.sync_error, syncCount: h.sync_count, capabilities: JSON.parse(h.capabilities || 'null'), lastWebhookAt: h.last_webhook_at } : null,
+      health: h ? { ok: !!h.ok, latencyMs: h.latency_ms, checkedAt: h.checked_at, error: h.error, syncError: h.sync_error, syncCount: h.sync_count, capabilities: capList(h.capabilities), lastWebhookAt: h.last_webhook_at } : null,
       openCount: c.n || 0, unreadCount: c.u || 0, calls: adapter.stats[a.key]?.calls || 0, errors: adapter.stats[a.key]?.errors || 0,
       lastSync: (await get('SELECT last_sync FROM sync_state WHERE app = ?', a.key))?.last_sync || null };
   }));
@@ -269,6 +284,7 @@ api.patch('/team/:id', A.adminOnly, async (req, res) => {
   if (req.body.role && ['admin', 'agent', 'viewer'].includes(req.body.role)) await run('UPDATE agents SET role = ? WHERE id = ?', req.body.role, a.id);
   if (req.body.active !== undefined) { await run('UPDATE agents SET active = ? WHERE id = ?', req.body.active ? 1 : 0, a.id); if (!req.body.active) await run('DELETE FROM sessions WHERE agent_id = ?', a.id); }
   if (Array.isArray(req.body.apps)) await run('UPDATE agents SET apps = ? WHERE id = ?', req.body.apps.filter((k) => byKey[k]).join(',') || '*', a.id);
+  if (typeof req.body.name === 'string' && req.body.name.trim()) await run('UPDATE agents SET name = ? WHERE id = ?', req.body.name.trim().slice(0, 60), a.id);
   let temp = null;
   if (req.body.resetPassword) { temp = crypto.randomBytes(6).toString('base64url'); await run('UPDATE agents SET pass_hash = ? WHERE id = ?', A.hashPassword(temp), a.id); await run('DELETE FROM sessions WHERE agent_id = ?', a.id); }
   await audit(req.agent.name, '', `Changed team member ${a.email}`);

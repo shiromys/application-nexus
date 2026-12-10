@@ -139,7 +139,7 @@ function renderThread() {
 function renderPanel() {
   const d = S.detail, el = $('#panel');
   if (!d) { el.innerHTML = '<h2>User</h2><div class="empty" style="padding:20px 0">User details appear here.</div>'; return; }
-  const u = d.user, t = d.ticket, a = appBy(t.app), caps = a.health?.capabilities;
+  const u = d.user, t = d.ticket, a = appBy(t.app), caps = Array.isArray(a.health?.capabilities) ? a.health.capabilities : null;
   if (!u) { el.innerHTML = '<h2>User</h2><div class="empty" style="padding:20px 0">The app has not returned this user yet.</div>'; return; }
   const canAct = isWriter() && (!caps || caps.includes('users.actions'));
   el.innerHTML = `<div style="display:flex;align-items:center"><h2 style="margin-left:0">User</h2><button class="btn sm closep" id="closep" style="margin-left:auto">Close</button></div>
@@ -306,7 +306,7 @@ const ENDPOINTS = [['tickets.list', 'GET /tickets', true], ['tickets.get', 'GET 
 function pageApps() {
   const apps = S.boot.apps, hasDemo = apps.some((a) => a.mock);
   const cards = apps.map((a) => {
-    const h = a.health, caps = h?.capabilities || [], ok = h?.ok, slow = h && h.latencyMs > 1000;
+    const h = a.health, caps = Array.isArray(h?.capabilities) ? h.capabilities : [], ok = h?.ok, slow = h && h.latencyMs > 1000;
     const stat = !a.enabled ? '<span class="status st-off">Paused</span>' : !a.configured ? '<span class="status st-off">Not configured</span>' : !h ? '<span class="status st-off">Not checked</span>' : !ok ? '<span class="status st-bad">Unreachable</span>' : slow ? '<span class="status st-warn">Slow</span>' : '<span class="status st-ok">Healthy</span>';
     const eps = ENDPOINTS.map(([c, l, req]) => { const has = caps.includes(c); return `<span class="${has ? 'y' : req ? 'n' : 'o'}">${has ? 'OK' : req ? 'Miss' : 'n/a'}</span><span>${esc(l)}${req ? '' : ' (optional)'}</span>`; }).join('');
     const ready = ENDPOINTS.filter((e) => caps.includes(e[0])).length;
@@ -332,7 +332,7 @@ const pageAudit = () => head('Audit log', 'Who did what, in which app. Kept in t
 
 function pageTeam() {
   const rows = (S.team || []).map((a) => `<tr><td><b style="font-weight:500">${esc(a.name)}</b>${a.id === S.me.id ? ' <span class="pill">you</span>' : ''}${a.active ? '' : ' <span class="pill">locked</span>'}</td><td class="mono">${esc(a.email)}</td><td>${a.role}</td><td>${a.apps === '*' ? 'All apps' : esc(a.apps.map((k) => appBy(k).name).join(', '))}</td><td>${a.lastLogin ? rel(a.lastLogin) + ' ago' : 'never'}</td>
-    <td>${a.id === S.me.id ? '' : `<div class="btnrow" style="margin:0"><button class="btn sm" data-do="teamreset:${a.id}">Reset password</button><button class="btn sm" data-do="teamlock:${a.id}:${a.active ? 0 : 1}">${a.active ? 'Lock' : 'Unlock'}</button></div>`}</td></tr>`).join('');
+    <td>${a.id === S.me.id ? '' : `<div class="btnrow" style="margin:0"><button class="btn sm" data-do="teamedit:${a.id}">Edit</button><button class="btn sm" data-do="teamreset:${a.id}">Reset password</button><button class="btn sm" data-do="teamlock:${a.id}:${a.active ? 0 : 1}">${a.active ? 'Lock' : 'Unlock'}</button></div>`}</td></tr>`).join('');
   const P = [['Read tickets and users', 'Yes', 'Yes', 'Yes'], ['Reply, add notes, change tickets', 'Yes', 'Yes', 'No'], ['Escalate to an app admin', 'Yes', 'Yes', 'No'], ['Send any address as the escalation recipient', 'Yes', 'No', 'No'], ['Change contacts, team and settings', 'Yes', 'No', 'No']];
   return head('Team and roles', "Support staff sign in here and never see the apps' admin panels", '<button class="btn primary" data-do="invite">Add someone</button>') + `<div class="tw"><table class="t"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Apps they can see</th><th>Last sign-in</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
   <section class="card"><h3>What each role can do</h3><div class="tw" style="border:0"><table class="t"><thead><tr><th></th><th>Admin</th><th>Agent</th><th>Viewer</th></tr></thead><tbody>${P.map((p) => `<tr><td>${esc(p[0])}</td>${p.slice(1).map((v) => `<td class="${v === 'Yes' ? 'yes' : 'no'}">${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
@@ -353,7 +353,11 @@ function pageSettings() {
     <h3 style="margin-top:14px">Starting SLA and TAT by priority</h3><div class="tw" style="border:0"><table class="t"><thead><tr><th>Priority</th><th>Admin must acknowledge within (SLA)</th><th>Issue resolved within (TAT)</th></tr></thead><tbody>${Object.values(S.boot.sev).filter((v) => !v.legacy).map((v) => `<tr><td>${v.label}</td><td>${labelMin(v.sla)}</td><td>${labelMin(v.tat)}</td></tr>`).join('')}</tbody></table></div>
     <div class="chk" style="margin-top:10px"><input type="checkbox" id="rmd" ${S.boot.settings.remind ? 'checked' : ''} ${ro}><label for="rmd">Email a reminder when the SLA or TAT passes without a response</label></div>
     ${isAdmin() ? '<div class="btnrow"><button class="btn primary" data-do="savecontacts">Save contacts and reminders</button></div>' : ''}</section>
-  <div class="setgrid"><section class="card"><h3>Change your password</h3><div class="field"><label for="pwOld">Current password</label><input id="pwOld" type="password" autocomplete="current-password"></div><div class="field"><label for="pwNew">New password (10 characters or more)</label><input id="pwNew" type="password" autocomplete="new-password"></div><button class="btn sm primary" data-do="changepw">Change password</button></section>
+  <div class="setgrid"><section class="card"><h3>Your account</h3><dl><dt>Email</dt><dd class="mono">${esc(S.me.email)}</dd><dt>Role</dt><dd>${esc(S.me.role)}</dd></dl>
+    <div class="field" style="margin-top:10px"><label for="myName">Display name</label><input id="myName" value="${esc(S.me.name)}" maxlength="60"></div>
+    <div class="btnrow"><button class="btn sm primary" data-do="savename">Save name</button><button class="btn sm" data-do="signoutall">Sign out of all devices</button></div>
+    <div class="hint" style="margin-top:8px">Use the last button if you signed in on a shared or lost device.</div></section>
+    <section class="card"><h3>Change your password</h3><div class="field"><label for="pwOld">Current password</label><input id="pwOld" type="password" autocomplete="current-password"></div><div class="field"><label for="pwNew">New password (10 characters or more)</label><input id="pwNew" type="password" autocomplete="new-password"></div><button class="btn sm primary" data-do="changepw">Change password</button></section>
     <section class="card"><h3>This server</h3><dl><dt>Address</dt><dd class="mono">${esc(S.boot.env.publicUrl)}</dd><dt>Email</dt><dd>${S.boot.env.smtp ? 'Real delivery (SMTP set)' : 'Dev outbox only, nothing is delivered'}</dd><dt>Apps</dt><dd>${S.boot.env.mock ? 'Pretend apps until real ones are set in .env' : 'Real apps'}</dd><dt>Sync every</dt><dd>${S.boot.env.syncSeconds} seconds, plus instant webhooks</dd></dl>
     <div class="envnote">These are set in the .env file next to the server. See the README.</div></section></div>`;
 }
@@ -406,6 +410,9 @@ async function doAction(what, arg) {
   if (what === 'secret') { const r = await attempt(() => api('GET', `/apps/${arg}/secret`)); if (r) showSecret(appBy(arg).name, r.webhookUrl, r.webhookSecret, arg); }
   if (what === 'removedemo') modal('Remove demo applications', '<p style="margin:0">This deletes the demo apps and their sample tickets. Your own applications are not touched.</p>', 'Remove demo apps', async () => { if (!await attempt(() => api('POST', '/apps/demo/remove'))) return false; await afterAppChange(); toast('Demo applications removed.'); });
   if (what === 'invite') openInvite();
+  if (what === 'teamedit') openEdit(+arg);
+  if (what === 'savename') { const r = await attempt(() => api('PATCH', '/me', { name: $('#myName').value })); if (r) { S.me.name = r.me.name; $('#who').textContent = `${S.me.name} (${S.me.role})`; toast('Name saved.'); } }
+  if (what === 'signoutall') { if (await attempt(() => api('POST', '/sessions/revoke'))) showLogin(); }
   if (what === 'teamreset') { const r = await attempt(() => api('PATCH', '/team/' + arg, { resetPassword: true })); if (r) modal('New temporary password', `<p style="margin:0 0 6px">Give this to the person. They should change it after signing in.</p><div class="codebox">${esc(r.tempPassword)}</div>`); }
   if (what === 'teamlock') { const [id, on] = arg.split(':'); if (await attempt(() => api('PATCH', '/team/' + id, { active: on === '1' }))) setView('team'); }
   if (what === 'viewmail') { const m = S.outbox.find((x) => String(x.id) === arg); if (m) modal(m.subject, `<div style="color:var(--muted);font-size:12px">${esc(m.kind)} · ${esc(m.status)}</div>${mailBox({ to: m.to_email, cc: m.cc, subject: m.subject, html: m.html })}`).querySelector('.dialog').classList.add('wide'); }
@@ -480,6 +487,19 @@ function openInvite() {
     const r = await attempt(() => api('POST', '/team', { name: o.querySelector('#iName').value, email: o.querySelector('#iEmail').value, role: o.querySelector('#iRole').value, apps: sel.length === all.length ? [] : sel }));
     if (!r) return false;
     modal('Account created', `<p style="margin:0 0 6px">Give this temporary password to the person. Nothing is emailed from the development build.</p><div class="codebox">${esc(r.tempPassword)}</div>`); setView('team');
+  });
+}
+
+function openEdit(id) {
+  const m = (S.team || []).find((x) => x.id === id); if (!m) return;
+  const apps = S.boot.apps.filter((a) => a.enabled), has = (k) => m.apps === '*' || m.apps.includes(k);
+  modal('Edit ' + m.name, `<div class="field"><label for="eName">Name</label><input id="eName" value="${esc(m.name)}" maxlength="60"></div>
+    <div class="field"><label for="eRole">Role</label><select id="eRole">${['agent', 'viewer', 'admin'].map((r) => `<option value="${r}" ${m.role === r ? 'selected' : ''}>${r[0].toUpperCase() + r.slice(1)}</option>`).join('')}</select></div>
+    <div class="field"><span>Apps they can see</span>${apps.map((a) => `<div class="chk"><input type="checkbox" id="ea-${a.key}" ${has(a.key) ? 'checked' : ''}><label for="ea-${a.key}">${esc(a.name)}</label></div>`).join('')}</div>`, 'Save changes', async (o) => {
+    const sel = apps.filter((a) => o.querySelector('#ea-' + a.key).checked).map((a) => a.key);
+    if (!sel.length) { toast('Pick at least one app.'); return false; }
+    const r = await attempt(() => api('PATCH', '/team/' + id, { name: o.querySelector('#eName').value, role: o.querySelector('#eRole').value, apps: sel.length === apps.length ? [] : sel }));
+    if (!r) return false; toast('Saved.'); setView('team');
   });
 }
 

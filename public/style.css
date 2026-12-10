@@ -33,6 +33,7 @@ button{cursor:pointer}
 .btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:500}
 .btn.primary:disabled{opacity:.5;cursor:not-allowed}
 .who{color:var(--muted);font-size:13px}
+#shell{display:flex;flex-direction:column;flex:1;min-height:0}
 main{flex:1;min-height:0;display:grid;grid-template-columns:210px 340px minmax(0,1fr) 280px}
 .col{min-height:0;min-width:0;overflow:auto;border-right:1px solid var(--line)}
 .rail{background:var(--panel2);padding:12px 8px}
