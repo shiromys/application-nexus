@@ -224,6 +224,7 @@ function start() {
     res.json({ ok: true });
   });
 
+  app.post('/mock/userfail/:on', (req, res) => { global.MOCK_USERFAIL = req.params.on === 'on'; res.json({ userfail: global.MOCK_USERFAIL }); }); // testing aid
   app.post('/mock/:app/users/:id/delete', async (req, res) => {
     const st = state.apps[req.params.app]; if (!st?.users[req.params.id]) return err(res, 404, 'not_found', 'Unknown user');
     delete st.users[req.params.id]; st.tickets = st.tickets.filter((t) => t.user_id !== req.params.id); save();
@@ -296,7 +297,7 @@ function start() {
     const q = String(req.query.q || req.query.email || '').toLowerCase();
     res.json({ items: Object.values(req.st.users).filter((u) => !q || (u.name + ' ' + u.email).toLowerCase().includes(q)), next_cursor: null });
   });
-  r.get('/users/:id', need('users.get'), (req, res) => (req.st.users[req.params.id] ? res.json(req.st.users[req.params.id]) : err(res, 404, 'not_found', 'User not found')));
+  r.get('/users/:id', need('users.get'), (req, res) => (global.MOCK_USERFAIL && req.params.id !== 'u1' ? err(res, 403, 'forbidden', 'This API key may only read administrator accounts') : req.st.users[req.params.id] ? res.json(req.st.users[req.params.id]) : err(res, 404, 'not_found', 'User not found')));
   r.get('/users/:id/tickets', need('users.tickets'), (req, res) => res.json({ items: req.st.tickets.filter((t) => t.user_id === req.params.id).map(publicTicket), next_cursor: null }));
   r.post('/users/:id/actions', need('users.actions'), (req, res) => {
     const u = req.st.users[req.params.id]; if (!u) return err(res, 404, 'not_found', 'User not found');

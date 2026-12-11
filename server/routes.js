@@ -80,6 +80,7 @@ async function appsView(agent) {
     return { key: a.key, name: a.name, hue: a.hue, enabled: a.enabled, configured: a.configured, mock: a.mock, baseUrl: a.baseUrl ? a.baseUrl.replace(/\/\/[^/@]*@/, '//') : '', keyHint: a.keyHint, webhookUrl: `${env.PUBLIC_URL}/webhooks/${a.key}`,
       health: h ? { ok: !!h.ok, latencyMs: h.latency_ms, checkedAt: h.checked_at, error: h.error, syncError: h.sync_error, syncCount: h.sync_count, capabilities: capList(h.capabilities), lastWebhookAt: h.last_webhook_at, status: parseJ(h.app_status), manifest: parseJ(h.manifest) } : null,
       openCount: c.n || 0, unreadCount: c.u || 0, calls: adapter.stats[a.key]?.calls || 0, errors: adapter.stats[a.key]?.errors || 0,
+      missingUsers: (await get('SELECT COUNT(DISTINCT t.user_ext_id) AS n FROM tickets t LEFT JOIN users u ON u.app = t.app AND u.ext_id = t.user_ext_id WHERE t.app = ? AND t.user_ext_id IS NOT NULL AND u.ext_id IS NULL', a.key)).n, lastUserError: adapter.stats[a.key]?.lastUserError || null,
       avgMs: adapter.stats[a.key]?.timed ? Math.round(adapter.stats[a.key].totalMs / adapter.stats[a.key].timed) : null, lastSyncMs: adapter.stats[a.key]?.lastSyncMs ?? null,
       lastSync: (await get('SELECT last_sync FROM sync_state WHERE app = ?', a.key))?.last_sync || null };
   }));
@@ -119,14 +120,18 @@ api.get('/tickets', async (req, res) => {
 api.get('/tickets/:id', ah(async (req, res) => {
   const t = await loadTicket(req, res); if (!t) return;
   const msgs = await all('SELECT * FROM messages WHERE app = ? AND ext_id = ? ORDER BY created_at, msg_id', t.app, t.ext_id);
-  const u = await get('SELECT * FROM users WHERE app = ? AND ext_id = ?', t.app, t.user_ext_id);
+  let u = await get('SELECT * FROM users WHERE app = ? AND ext_id = ?', t.app, t.user_ext_id), userError = null;
+  if (!u && t.user_ext_id && byKey[t.app]) { // not stored yet: ask the app right now, and say why if it will not answer
+    const r = await sync.ensureUser(byKey[t.app], t.user_ext_id, { force: true, email: t.user_email });
+    if (r.ok) u = await get('SELECT * FROM users WHERE app = ? AND ext_id = ?', t.app, t.user_ext_id); else userError = r.error;
+  } else if (!u) userError = 'This ticket has no user id, so the app cannot be asked about the person.';
   const others = await all('SELECT * FROM tickets WHERE app = ? AND user_ext_id = ? AND ext_id != ? ORDER BY updated_at DESC LIMIT 10', t.app, t.user_ext_id, t.ext_id);
   const escs = (await all('SELECT * FROM escalations WHERE app = ? AND ticket_ext_id = ? ORDER BY raised_at DESC', t.app, t.ext_id)).map(esc.shape);
   if (t.unread) await run('UPDATE tickets SET unread = 0 WHERE app = ? AND ext_id = ?', t.app, t.ext_id);
   res.json({
     ticket: shapeTicket(t, { unread: false }),
     messages: msgs.map((m) => ({ id: m.msg_id, type: m.type, author: m.author, text: m.body_text, attachments: JSON.parse(m.attachments || '[]'), at: m.created_at })),
-    user: shapeUser(u), otherTickets: others.map((o) => shapeTicket(o)), escalations: escs
+    user: shapeUser(u), userError, otherTickets: others.map((o) => shapeTicket(o)), escalations: escs
   });
 }));
 

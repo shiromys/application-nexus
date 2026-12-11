@@ -33,3 +33,4 @@ table.mini td{padding:4px 6px 4px 0;border-top:1px solid var(--line)}table.mini 
 .dialog.wide{width:min(980px,96vw);max-width:96vw;max-height:90vh;overflow:auto}.dialog.wide .glance{grid-template-columns:repeat(6,1fr)}
 .dialog.wide .fullbody{max-height:70vh;overflow:auto}.evrow.pay .btn{margin-top:5px}
 .glance .chip2{align-self:flex-start}
+.usererr{border:1px solid var(--crit);border-radius:6px;padding:8px 10px;margin:8px 0;font-size:13px;background:var(--note)}.usererr .btn{margin-top:6px}

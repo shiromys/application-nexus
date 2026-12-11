@@ -60,7 +60,7 @@ async function loadTickets() {
 async function loadEscs() { S.escs = (await api('GET', '/escalations')).escalations; }
 async function loadDetail() {
   if (!S.sel) { S.detail = null; return; }
-  try { S.detail = await api('GET', '/tickets/' + encodeURIComponent(S.sel)); const t = S.tickets.find((x) => x.id === S.sel); if (t) t.unread = false; }
+  try { S.detail = await api('GET', '/tickets/' + encodeURIComponent(S.sel)); { const dd = S.detail, tk = dd.ticket; if (!dd.user && tk.userId) dd.user = { id: tk.userId, app: tk.app, name: tk.userEmail || 'Unknown user', email: tk.userEmail || '', plan: '', accountStatus: 'unknown', stub: true }; } const t = S.tickets.find((x) => x.id === S.sel); if (t) t.unread = false; }
   catch (e) { S.detail = null; if (e.message !== 'Signed out') toast(e.message); }
 }
 async function refreshApps() { S.boot.apps = (await api('GET', '/apps')).apps; }
@@ -235,14 +235,14 @@ async function ensurePtab() {
 function renderPanel() {
   const d = S.detail, el = $('#panel');
   if (!d) { el.innerHTML = '<h2>User</h2><div class="empty" style="padding:20px 0">User details appear here.</div>'; return; }
-  const u = d.user, t = d.ticket, a = appBy(t.app), caps = Array.isArray(a.health?.capabilities) ? a.health.capabilities : null;
-  if (!u) { el.innerHTML = '<h2>User</h2><div class="empty" style="padding:20px 0">The app has not returned this user yet.</div>'; return; }
+  const t = d.ticket, u0 = d.user, u = u0, a = appBy(t.app), caps = Array.isArray(a.health?.capabilities) ? a.health.capabilities : null;
+  if (!u0) { el.innerHTML = '<h2>User</h2><div class="empty" style="padding:20px 0">This ticket has no user id, so the Nexus cannot look the person up.</div>' + (d.userError ? `<div class="envnote" style="color:var(--crit)">${esc(d.userError)}</div>` : ''); return; }
   const canAct = isWriter() && (!caps || caps.includes('users.actions') || caps.includes('actions'));
   const tabs = [['info', 'Profile']]; if (caps?.includes('billing')) tabs.push(['billing', 'Billing']); if (caps?.includes('activity')) tabs.push(['activity', 'Activity']); if (caps?.includes('sections')) tabs.push(['sections', 'Data']);
   if (!tabs.some((x) => x[0] === S.ptab)) S.ptab = 'info';
   const missing = caps ? ['billing', 'activity', 'sections'].filter((c) => !caps.includes(c)) : [];
   let body;
-  if (S.ptab === 'info') body = `<dl><dt>App</dt><dd>${esc(a.name)}</dd><dt>Plan</dt><dd>${esc(u.plan)}</dd><dt>Account</dt><dd>${esc(u.accountStatus)}</dd>
+  if (S.ptab === 'info') body = `${u.stub ? `<div class="usererr"><b>${esc(a.name)} did not give this user's details.</b><div>${esc(d.userError || 'No reason was returned.')}</div><div class="evmeta">Billing, activity and app data below may still load. Usually the app's API key cannot read users, or the app has no such user. Check the key under Apps.</div><button class="btn sm" data-retryuser="1">Try again</button></div>` : ''}<dl><dt>App</dt><dd>${esc(a.name)}</dd><dt>Plan</dt><dd>${esc(u.plan)}</dd><dt>Account</dt><dd>${esc(u.accountStatus)}</dd>
     <dt>Joined</dt><dd>${u.createdAt ? new Date(u.createdAt).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : ''}</dd><dt>Last active</dt><dd>${u.lastActiveAt ? rel(u.lastActiveAt) + ' ago' : ''}</dd></dl>
   ${canAct ? '<div class="btnrow"><button class="btn" data-act="resend_verification">Resend verification</button><button class="btn" data-act="send_password_reset">Send password reset</button></div>'
     : `<div class="envnote">${isWriter() ? esc(a.name) + ' does not offer user actions through its API yet.' : ''}</div>`}
@@ -299,6 +299,7 @@ document.addEventListener('click', async (e) => {
   const row = T.closest('[data-id]'); if (row) { openTicket(row.dataset.id); return; }
   const us = T.closest('[data-user]'); if (us) { S.q = us.dataset.user; $('#q').value = S.q; S.apps.clear(); S.status = 'all'; await loadTickets(); setView('inbox'); const f = visible()[0]; if (f) await openTicket(f.id); else renderAll(); return; }
   const mode = T.closest('[data-mode]'); if (mode) { if ($('#draft')) S.drafts[S.sel] = $('#draft').value; S.mode = mode.dataset.mode; renderThread(); $('#draft').focus(); return; }
+  if (T.closest('[data-retryuser]')) { await loadDetail(); renderAll(); return; }
   if (T.closest('[data-payall]')) { S.payAll = !S.payAll; renderPanel(); return; }
   const ins = T.closest('[data-ins]'); if (ins) { const txt = S.ins?.[Number(ins.dataset.ins)]; if (txt) { document.querySelectorAll('.overlay').forEach((o) => o.remove()); const cur = S.drafts[S.sel] || ''; S.drafts[S.sel] = cur ? cur + '\n\n' + txt : txt; S.mode = 'reply'; renderThread(); document.body.classList.remove('show-panel'); const dr = $('#draft'); if (dr) dr.focus(); toast('Added to your reply. Check it before you send.'); } return; }
   if (T.closest('[data-refresh]')) { const u = S.detail?.user; if (u) { delete S.pdata[u.id + '|' + S.ptab]; try { S.pdata[u.id + '|' + S.ptab] = await api('GET', `/users/${encodeURIComponent(u.id)}/${S.ptab}?refresh=1`); } catch (e) { toast(e.message); } renderPanel(); } return; }
@@ -429,7 +430,7 @@ function pageApps() {
       <dl style="margin-top:10px"><dt>Support API</dt><dd class="mono" style="word-break:break-all">${esc(a.baseUrl || 'not set')}</dd><dt>API key</dt><dd class="mono">${esc(a.keyHint || 'not set')}</dd>
       <dt>Webhook URL</dt><dd class="mono" style="word-break:break-all">${esc(a.webhookUrl)}</dd><dt>Latency</dt><dd>${h ? h.latencyMs + ' ms' : 'unknown'}</dd>
       <dt>Last webhook</dt><dd>${h?.lastWebhookAt ? rel(h.lastWebhookAt) + ' ago' : 'none yet'}</dd><dt>Last sync</dt><dd>${a.lastSync ? rel(a.lastSync) + ' ago' : 'never'}</dd>
-      ${h?.status ? `<dt>App status</dt><dd>${chip(h.status.state, h.status.state === 'operational' ? 'ok' : h.status.state === 'outage' ? 'bad' : 'warn')} ${esc(h.status.message || '')}</dd>` : ''}<dt>Spec coverage</dt><dd>${ready} of ${ENDPOINTS.length} endpoints</dd>${h?.error ? `<dt>Problem</dt><dd style="color:var(--crit)">${esc(h.error)}</dd>` : ''}${h?.syncError ? `<dt>Ticket sync problem</dt><dd style="color:var(--crit)">${esc(h.syncError)}</dd>` : h?.syncCount !== null && h?.syncCount !== undefined ? `<dt>Tickets loaded</dt><dd>${h.syncCount} on the last sync</dd>` : ''}</dl>
+      ${h?.status ? `<dt>App status</dt><dd>${chip(h.status.state, h.status.state === 'operational' ? 'ok' : h.status.state === 'outage' ? 'bad' : 'warn')} ${esc(h.status.message || '')}</dd>` : ''}${a.missingUsers ? `<dt>User details</dt><dd style="color:var(--crit)">Missing for ${a.missingUsers} user(s).${a.lastUserError ? ' Last reason: ' + esc(a.lastUserError) : ''}</dd>` : ''}<dt>Spec coverage</dt><dd>${ready} of ${ENDPOINTS.length} endpoints</dd>${h?.error ? `<dt>Problem</dt><dd style="color:var(--crit)">${esc(h.error)}</dd>` : ''}${h?.syncError ? `<dt>Ticket sync problem</dt><dd style="color:var(--crit)">${esc(h.syncError)}</dd>` : h?.syncCount !== null && h?.syncCount !== undefined ? `<dt>Tickets loaded</dt><dd>${h.syncCount} on the last sync</dd>` : ''}</dl>
       <details><summary>Endpoint checklist</summary><div class="ep">${eps}</div></details>
       ${isAdmin() ? `<div class="btnrow"><button class="btn sm" data-do="test:${a.key}">Test connection</button><button class="btn sm" data-do="syncnow:${a.key}">Sync tickets now</button><button class="btn sm" data-do="editapp:${a.key}">Edit or replace key</button><button class="btn sm" data-do="secret:${a.key}">Webhook secret</button></div>` : ''}</section>`;
   }).join('');

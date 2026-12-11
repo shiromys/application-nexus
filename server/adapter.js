@@ -87,6 +87,19 @@ module.exports = {
   postMessage: (app, id, body, opts) => call(app, 'POST', `/tickets/${encodeURIComponent(id)}/messages`, { body, ...opts }),
   patchTicket: (app, id, body, opts) => call(app, 'PATCH', `/tickets/${encodeURIComponent(id)}`, { body, ...opts }),
   getUser: (app, id) => call(app, 'GET', `/users/${encodeURIComponent(id)}`),
+  // Tolerant user lookup: by id; if the ticket carries an email instead of an id, or the id is not found, by email.
+  getUserSmart: async (app, id, email) => {
+    const byEmail = async (em) => {
+      const d = await call(app, 'GET', '/users', { query: { email: em } });
+      const list = Array.isArray(d) ? d : d?.items || d?.users || [];
+      const hit = list.find((x) => String(x.email || '').toLowerCase() === String(em).toLowerCase()) || list[0];
+      if (!hit) throw new AppError(`${app.name} has no user with the email ${em}`, 404);
+      return hit;
+    };
+    if (String(id).includes('@')) return byEmail(id);
+    try { return await call(app, 'GET', `/users/${encodeURIComponent(id)}`); }
+    catch (e) { if (e.status === 404 && email) return byEmail(email); throw e; }
+  },
   userAction: (app, id, body, opts) => call(app, 'POST', `/users/${encodeURIComponent(id)}/actions`, { body, ...opts }),
   // Phase B: read-only extras from spec v4. Read live on request, never stored in the Nexus.
   getBilling: (app, id) => call(app, 'GET', `/users/${encodeURIComponent(id)}/billing`),

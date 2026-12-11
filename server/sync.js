@@ -38,23 +38,42 @@ async function upsertTicket(app, t) {
   }
 }
 
-async function ensureUser(app, extId) {
-  if (!extId) return;
+const userFail = {}; // app:ext -> { msg, at }  (kept in memory; shown to support instead of a silent blank)
+// Fetches and stores one user. Returns { ok, error }. Never throws, but never hides a failure either.
+async function ensureUser(app, extId, { force = false, email = null } = {}) {
+  if (!extId) return { ok: false, error: 'The ticket has no user id.' };
   const row = await get('SELECT fetched_at FROM users WHERE app = ? AND ext_id = ?', app.key, extId);
-  if (row && Date.now() - row.fetched_at < USER_TTL_MS) return;
+  if (!force && row && Date.now() - row.fetched_at < USER_TTL_MS) return { ok: true };
   try {
-    const u = await adapter.getUser(app, extId);
+    const u0 = await adapter.getUserSmart(app, extId, email);
+    const u = Object.assign({}, u0);
+    u.name = u.name || [u.first_name, u.last_name].filter(Boolean).join(' ') || u.full_name || u.username || u.email || String(extId);
+    u.email = u.email || email || null;
     await run(`INSERT INTO users (app, ext_id, name, email, plan, account_status, created_at, last_active_at, admin_url, fetched_at) VALUES (?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(app, ext_id) DO UPDATE SET name=excluded.name, email=excluded.email, plan=excluded.plan, account_status=excluded.account_status,
            last_active_at=excluded.last_active_at, admin_url=excluded.admin_url, fetched_at=excluded.fetched_at`,
-    app.key, extId, u.name, u.email, u.plan, u.account_status, u.created_at, u.last_active_at, u.admin_url, Date.now());
-  } catch (e) { /* the user stays unknown until the app can answer */ }
+    app.key, extId, u.name, u.email, u.plan == null ? null : String(u.plan), u.account_status == null ? null : String(u.account_status), u.created_at || null, u.last_active_at || null, u.admin_url || null, Date.now());
+    delete userFail[`${app.key}:${extId}`];
+    return { ok: true };
+  } catch (e) {
+    const msg = e.status ? `${app.name} answered ${e.status} when asked for user ${extId}: ${e.message}` : e.message;
+    userFail[`${app.key}:${extId}`] = { msg, at: Date.now() };
+    const st = (adapter.stats[app.key] ||= { calls: 0, errors: 0 }); st.lastUserError = msg;
+    return { ok: false, error: msg };
+  }
+}
+// Any ticket whose user is not stored yet gets another try after each sync (not more often than every 5 minutes per user).
+async function backfillUsers(app) {
+  const rows = await all(`SELECT DISTINCT t.user_ext_id AS id, t.user_email AS email FROM tickets t LEFT JOIN users u ON u.app = t.app AND u.ext_id = t.user_ext_id
+    WHERE t.app = ? AND t.user_ext_id IS NOT NULL AND u.ext_id IS NULL LIMIT 200`, app.key);
+  const due = rows.filter((r) => !(userFail[`${app.key}:${r.id}`] && Date.now() - userFail[`${app.key}:${r.id}`].at < 5 * 60000));
+  await pool(due, CONCURRENCY, (r) => ensureUser(app, r.id, { force: true, email: r.email }));
 }
 
 async function syncTicket(app, extId) {
   const t = await adapter.getTicket(app, extId);
   await upsertTicket(app, t);
-  await ensureUser(app, t.user_id);
+  await ensureUser(app, t.user_id, { email: t.user_email });
   return t;
 }
 
@@ -73,6 +92,7 @@ async function syncApp(app, { full = false } = {}) {
     await pool(changed, CONCURRENCY, async (item) => { await syncTicket(app, item.id); n++; });
     cursor = page.next_cursor;
   } while (cursor);
+  await backfillUsers(app);
   await run('INSERT INTO sync_state (app, last_sync) VALUES (?,?) ON CONFLICT(app) DO UPDATE SET last_sync = excluded.last_sync', app.key, started);
   return n;
 }
@@ -132,4 +152,4 @@ async function syncAll(opts = {}) {
   return results;
 }
 
-module.exports = { syncTicket, syncApp: syncAppTracked, syncAll, checkHealth, ensureUser };
+module.exports = { userFail, syncTicket, syncApp: syncAppTracked, syncAll, checkHealth, ensureUser };
