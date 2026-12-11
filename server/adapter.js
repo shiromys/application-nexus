@@ -49,6 +49,7 @@ async function call(app, method, path, { query, body, agent, idem } = {}) {
   if (idem) headers['Idempotency-Key'] = idem;
   const s = (stats[app.key] ||= { calls: 0, errors: 0 });
   s.calls++;
+  const tStart = Date.now();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   let res;
@@ -59,6 +60,7 @@ async function call(app, method, path, { query, body, agent, idem } = {}) {
     throw new AppError(e.name === 'AbortError' ? `${app.name} did not answer within ${TIMEOUT_MS / 1000}s` : `Cannot reach ${app.name}: ${e.cause?.code || e.message}`, 0);
   } finally { clearTimeout(timer); }
   const text = await res.text();
+  s.totalMs = (s.totalMs || 0) + (Date.now() - tStart); s.timed = (s.timed || 0) + 1;
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
   if (!res.ok) {
@@ -88,7 +90,7 @@ module.exports = {
   userAction: (app, id, body, opts) => call(app, 'POST', `/users/${encodeURIComponent(id)}/actions`, { body, ...opts }),
   // Phase B: read-only extras from spec v4. Read live on request, never stored in the Nexus.
   getBilling: (app, id) => call(app, 'GET', `/users/${encodeURIComponent(id)}/billing`),
-  getBillingEvents: async (app, id) => { const d = await call(app, 'GET', `/users/${encodeURIComponent(id)}/billing/events`, { query: { limit: 25 } }); return Array.isArray(d) ? d : d?.items || []; },
+  getBillingEvents: async (app, id) => { const d = await call(app, 'GET', `/users/${encodeURIComponent(id)}/billing/events`, { query: { limit: 50 } }); return Array.isArray(d) ? d : d?.items || []; },
   getActivity: async (app, id) => { const d = await call(app, 'GET', `/users/${encodeURIComponent(id)}/activity`, { query: { limit: 50 } }); return Array.isArray(d) ? d : d?.items || []; },
   getSections: async (app, id) => { const d = await call(app, 'GET', `/users/${encodeURIComponent(id)}/sections`); return Array.isArray(d) ? d : d?.sections || d?.items || []; },
   getManifest: (app) => call(app, 'GET', '/manifest'),

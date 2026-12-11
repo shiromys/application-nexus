@@ -80,6 +80,7 @@ async function appsView(agent) {
     return { key: a.key, name: a.name, hue: a.hue, enabled: a.enabled, configured: a.configured, mock: a.mock, baseUrl: a.baseUrl ? a.baseUrl.replace(/\/\/[^/@]*@/, '//') : '', keyHint: a.keyHint, webhookUrl: `${env.PUBLIC_URL}/webhooks/${a.key}`,
       health: h ? { ok: !!h.ok, latencyMs: h.latency_ms, checkedAt: h.checked_at, error: h.error, syncError: h.sync_error, syncCount: h.sync_count, capabilities: capList(h.capabilities), lastWebhookAt: h.last_webhook_at, status: parseJ(h.app_status), manifest: parseJ(h.manifest) } : null,
       openCount: c.n || 0, unreadCount: c.u || 0, calls: adapter.stats[a.key]?.calls || 0, errors: adapter.stats[a.key]?.errors || 0,
+      avgMs: adapter.stats[a.key]?.timed ? Math.round(adapter.stats[a.key].totalMs / adapter.stats[a.key].timed) : null, lastSyncMs: adapter.stats[a.key]?.lastSyncMs ?? null,
       lastSync: (await get('SELECT last_sync FROM sync_state WHERE app = ?', a.key))?.last_sync || null };
   }));
 }
@@ -174,8 +175,9 @@ api.post('/users/:id/actions', A.canWrite, ah(async (req, res) => {
 
 // Phase B: billing, activity (digital footprint) and app-specific sections. Read live from the app on each
 // request, never stored. Every view is written to the audit log, as the spec promises the app teams.
+const PB_CACHE = new Map();
 const PB = {
-  billing: { cap: 'billing', label: 'billing', load: async (a, id) => ({ summary: await adapter.getBilling(a, id), events: await adapter.getBillingEvents(a, id).catch(() => []) }) },
+  billing: { cap: 'billing', label: 'billing', load: async (a, id) => { const [summary, events] = await Promise.all([adapter.getBilling(a, id), adapter.getBillingEvents(a, id).catch(() => null)]); return { summary, events: events || [], eventsError: events === null }; } },
   activity: { cap: 'activity', label: 'activity history', load: async (a, id) => ({ events: await adapter.getActivity(a, id) }) },
   sections: { cap: 'sections', label: 'app sections', load: async (a, id) => ({ sections: await adapter.getSections(a, id) }) }
 };
@@ -186,7 +188,10 @@ for (const [path, def] of Object.entries(PB)) {
     const h = await get('SELECT capabilities FROM app_health WHERE app = ?', app);
     const caps = h ? capList(h.capabilities) : null;
     if (caps && !caps.includes(def.cap)) return res.json({ available: false, reason: `${byKey[app].name} does not offer ${def.label} through its API yet.` });
-    const data = await def.load(byKey[app], ext);
+    // a short in-memory cache (30 s) so clicking back and forth between tabs is instant; ?refresh=1 skips it
+    const ck = `${app}:${ext}:${path}`, hit = PB_CACHE.get(ck);
+    let data = hit && Date.now() - hit.at < 30000 && !req.query.refresh ? hit.data : null;
+    if (!data) { data = await def.load(byKey[app], ext); PB_CACHE.set(ck, { at: Date.now(), data }); if (PB_CACHE.size > 500) PB_CACHE.delete(PB_CACHE.keys().next().value); }
     await audit(req.agent.name, app, `Viewed ${def.label}`, `${app}:${ext}`);
     res.json(Object.assign({ available: true }, data));
   }));

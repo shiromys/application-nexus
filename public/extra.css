@@ -23,3 +23,13 @@
 .metrics b{display:block;font-size:16px}.metrics span{font-size:11px;color:var(--muted)}
 .tscroll{overflow-x:auto}table.mini{width:100%;border-collapse:collapse;font-size:12px}table.mini th{text-align:left;color:var(--muted);font-weight:500;padding:4px 6px 4px 0}
 table.mini td{padding:4px 6px 4px 0;border-top:1px solid var(--line)}table.mini tr.warn td{color:var(--warn)}table.mini tr.bad td{color:var(--crit)}table.mini tr.ok td:last-child{color:var(--ok)}
+
+.glance{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-bottom:6px}
+.glance>div{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 8px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.glance span{font-size:11px;color:var(--muted)}.glance b{font-size:14px;font-weight:600;overflow-wrap:anywhere}.glance small{font-size:11px;color:var(--muted)}
+.glance .due{border-color:var(--crit)}.glance .due b{color:var(--crit)}
+.evrow.pay{padding:9px 0}.evrow.pay.failed .amt{color:var(--crit)}.paymain{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:2px}.amt{font-weight:600}
+.dim{opacity:.7;font-style:italic}.fullrow{display:flex;gap:6px;margin:0 0 8px}.opt{color:var(--muted)}
+.dialog.wide{width:min(980px,96vw);max-width:96vw;max-height:90vh;overflow:auto}.dialog.wide .glance{grid-template-columns:repeat(6,1fr)}
+.dialog.wide .fullbody{max-height:70vh;overflow:auto}.evrow.pay .btn{margin-top:5px}
+.glance .chip2{align-self:flex-start}

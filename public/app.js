@@ -151,17 +151,57 @@ function statusBanner(a) {
   const st = a.health?.status; if (!st || st.state === 'operational') return '';
   return `<div class="appstatus ${st.state}"><b>${esc(a.name)} is ${st.state === 'outage' ? 'having an outage' : 'degraded'}.</b> ${esc(st.message || '')}<span>Check this before you reply${a.health?.manifest?.statusPageUrl && safeUrl(a.health.manifest.statusPageUrl) ? ` · <a href="${esc(safeUrl(a.health.manifest.statusPageUrl))}" target="_blank" rel="noopener noreferrer">status page</a>` : ''}</span></div>`;
 }
-function billingView(d) {
-  const b = d.summary || {}, ev = d.events || [];
-  const burl = safeUrl(b.billing_admin_url);
-  return `<dl><dt>Plan</dt><dd>${esc(b.plan || '')} ${b.plan_status ? chip(b.plan_status, PLAN_TONE[b.plan_status]) : ''}</dd>
-    <dt>Billing</dt><dd>${esc(b.billing_period || 'none')}</dd><dt>Next renewal</dt><dd>${b.next_renewal_at ? dshort(b.next_renewal_at) : 'None'}</dd>
-    <dt>Amount due</dt><dd${b.amount_due && Number(b.amount_due) > 0 ? ' style="color:var(--crit);font-weight:500"' : ''}>${money(b.amount_due, b.currency) || '0.00'}</dd><dt>Pays by</dt><dd>${esc((b.payment_method_type || 'none').replace(/_/g, ' '))}</dd></dl>
-    <h3 class="sub">Invoices and payments</h3>
-    ${ev.length ? ev.map((e) => `<div class="evrow"><div><b>${esc(e.description || String(e.type).replace(/_/g, ' '))}</b> ${chip(e.status, EV_TONE[e.status])}</div>
-      <div class="evmeta">${dtime(e.occurred_at)}${e.amount ? ' · ' + money(e.amount, e.currency) : ''}${e.invoice_number ? ' · ' + esc(e.invoice_number) : ''}</div>
-      ${e.failure_reason ? `<div class="evmeta" style="color:var(--crit)">${esc(FAIL[e.failure_reason] || e.failure_reason)}</div>` : ''}</div>`).join('') : '<div class="envnote">No invoices or payments yet.</div>'}
-    <div class="envnote">Read only. Refunds, retries and changes are done in the app's own admin panel.${burl ? `<div style="margin-top:4px"><a href="${esc(burl)}" target="_blank" rel="noopener noreferrer">Open this user's billing in the app</a></div>` : ''}</div>`;
+const ITYPE = { plan: 'Plan', course: 'Course', addon: 'Add-on', credit_pack: 'Credits', other: 'Item' };
+const isPay = (e) => /^payment_|^refunded$/.test(e.type);
+const PAYLABEL = { payment_succeeded: 'Payment received', payment_failed: 'Payment failed', refunded: 'Refunded' };
+function receiptText(e) {
+  const bits = [];
+  if (e.receipt_status === 'sent') bits.push(`Receipt sent ${dshort(e.receipt_sent_at)}${e.sent_to ? ' to ' + e.sent_to : ''}`);
+  else if (e.receipt_status === 'not_sent') bits.push('Receipt not sent');
+  else if (e.receipt_status === 'failed') bits.push('Receipt email failed to send');
+  if (e.invoice_sent_at) bits.push(`Invoice sent ${dshort(e.invoice_sent_at)}${e.sent_to && e.receipt_status !== 'sent' ? ' to ' + e.sent_to : ''}`);
+  return bits;
+}
+function replyText(e, userName) {
+  const first = String(userName || '').split(' ')[0] || 'there', what = e.item_name || e.description || 'your order', amt = `${e.amount} ${e.currency || ''}`.trim(), when = dshort(e.occurred_at);
+  const inv = e.invoice_number ? ` (invoice ${e.invoice_number})` : '';
+  if (e.type === 'payment_failed') return `Hi ${first}, your payment of ${amt} on ${when} for ${what}${inv} did not go through${e.failure_reason ? ' (' + (FAIL[e.failure_reason] || e.failure_reason).toLowerCase() + ')' : ''}. Please try again with another card or payment method.`;
+  if (e.type === 'refunded') return `Hi ${first}, we refunded ${amt} for ${what}${inv} on ${when}.`;
+  const rc = e.receipt_status === 'sent' ? ` We emailed the receipt on ${dshort(e.receipt_sent_at)}${e.sent_to ? ' to ' + e.sent_to : ''}.` : e.receipt_status === 'not_sent' || e.receipt_status === 'failed' ? ' The receipt email did not reach you, so we are sending it again.' : '';
+  return `Hi ${first}, we received your payment of ${amt} on ${when} for ${what}${inv}.${rc}`;
+}
+function payRow(e, wide, idx) {
+  const rc = receiptText(e);
+  return `<div class="evrow pay ${e.status === 'failed' ? 'failed' : ''}"><div class="payhead"><b>${esc(e.item_name || e.description || String(e.type).replace(/_/g, ' '))}</b>${e.item_type && e.item_type !== 'plan' ? ' ' + chip(ITYPE[e.item_type] || e.item_type) : ''}</div>
+    <div class="paymain"><span class="amt">${money(e.amount, e.currency)}</span> ${chip(PAYLABEL[e.type] || e.status, EV_TONE[e.status])} <span class="evmeta">${dtime(e.occurred_at)}</span></div>
+    <div class="evmeta">${[e.invoice_number ? 'Invoice ' + esc(e.invoice_number) : '', e.document_number ? 'Receipt ' + esc(e.document_number) : '', e.payment_method_type && e.payment_method_type !== 'none' ? 'Paid by ' + esc(e.payment_method_type.replace(/_/g, ' ')) : ''].filter(Boolean).join(' · ')}</div>
+    ${e.failure_reason ? `<div class="evmeta" style="color:var(--crit)">Why it failed: ${esc(FAIL[e.failure_reason] || e.failure_reason)}</div>` : ''}
+    <div class="evmeta ${rc.length ? '' : 'dim'}">${rc.length ? rc.map(esc).join(' · ') : 'The app did not say whether a receipt was sent.'}</div>
+    ${isWriter() ? `<button class="btn sm" data-ins="${idx}">Use in reply</button>` : ''}</div>`;
+}
+function billingView(d, wide) {
+  const b = d.summary || {}, ev = d.events || [], pays = ev.filter(isPay), other = ev.filter((e) => !isPay(e));
+  const burl = safeUrl(b.billing_admin_url), u = S.detail?.user;
+  S.ins = pays.map((e) => replyText(e, u?.name));
+  const lastPay = pays.find((e) => e.status === 'paid'), lastAt = b.last_payment_at || lastPay?.occurred_at, lastAmt = lastPay ? money(lastPay.amount, lastPay.currency) : '';
+  const total = b.total_paid !== undefined ? b.total_paid : pays.filter((e) => e.status === 'paid').reduce((t, e) => t + Number(e.amount || 0), 0).toFixed(2);
+  const shown = wide || S.payAll ? pays : pays.slice(0, 5);
+  const due = Number(b.amount_due) > 0;
+  return `<div class="glance">
+      <div><span>Plan</span><b>${esc(b.plan || 'None')}</b>${b.plan_status ? chip(b.plan_status, PLAN_TONE[b.plan_status]) : ''}</div>
+      <div class="${due ? 'due' : ''}"><span>Amount due now</span><b>${money(b.amount_due || '0.00', b.currency)}</b></div>
+      <div><span>Last payment</span><b>${lastAt ? dshort(lastAt) : 'None yet'}</b>${lastAmt ? `<small>${lastAmt}</small>` : ''}</div>
+      <div><span>Total paid</span><b>${money(total, b.currency)}</b></div>
+      <div><span>Next renewal</span><b>${b.next_renewal_at ? dshort(b.next_renewal_at) : 'None'}</b>${b.billing_period && b.billing_period !== 'none' ? `<small>${esc(b.billing_period)}</small>` : ''}</div>
+      <div><span>Pays by</span><b>${esc((b.payment_method_type || 'none').replace(/_/g, ' '))}</b><small>type only, never card details</small></div></div>
+    ${(b.items || []).length ? `<h3 class="sub">What they have paid for</h3>${(b.items || []).map((i) => `<div class="evrow"><div><b>${esc(i.name)}</b> ${chip(ITYPE[i.type] || i.type)} ${chip(i.status, PLAN_TONE[i.status] ?? (i.status === 'active' ? 'ok' : ''))}</div>
+      <div class="evmeta">${money(i.price, i.currency)}${i.period ? ' · ' + esc(String(i.period).replace('_', ' ')) : ''}${i.purchased_at ? ' · since ' + dshort(i.purchased_at) : ''}${i.expires_at ? ' · access until ' + dshort(i.expires_at) : ''}</div></div>`).join('')}` : ''}
+    <h3 class="sub">Payments (${pays.length})</h3>
+    ${pays.length ? shown.map((e, i) => payRow(e, wide, i)).join('') : '<div class="envnote">No payments recorded yet.</div>'}
+    ${!wide && pays.length > 5 ? `<button class="btn sm" data-payall="1">${S.payAll ? 'Show only the last 5' : `Show all ${pays.length} payments`}</button>` : ''}
+    ${d.eventsError ? '<div class="envnote" style="color:var(--crit)">The app did not return its payment list, so only the summary above is shown.</div>' : ''}
+    ${other.length ? `<h3 class="sub">Other billing activity</h3>${other.map((e) => `<div class="evrow"><div>${esc(e.description || String(e.type).replace(/_/g, ' '))} ${chip(String(e.type).replace(/_/g, ' '))}</div><div class="evmeta">${dtime(e.occurred_at)}${e.amount && Number(e.amount) ? ' · ' + money(e.amount, e.currency) : ''}${e.invoice_number ? ' · ' + esc(e.invoice_number) : ''}</div>${receiptText(e).length ? `<div class="evmeta">${receiptText(e).map(esc).join(' · ')}</div>` : ''}</div>`).join('')}` : ''}
+    <div class="envnote">Everything here is read only. To refund, retry or change a payment, use <b>Escalate to app admin</b> on the ticket.${burl ? ` <span class="opt">Optional: if you have your own access to that app, <a href="${esc(burl)}" target="_blank" rel="noopener noreferrer">open this user's billing there</a>.</span>` : ''}</div>`;
 }
 const AEV = { signup: 'Sign-up', sign_in: 'Sign-in', sign_in_failed: 'Sign-in failed', action: 'Action', error: 'Error', plan_change: 'Plan', payment: 'Payment', ticket: 'Support', other: 'Other' };
 function activityView(d) {
@@ -206,7 +246,7 @@ function renderPanel() {
     <dt>Joined</dt><dd>${u.createdAt ? new Date(u.createdAt).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : ''}</dd><dt>Last active</dt><dd>${u.lastActiveAt ? rel(u.lastActiveAt) + ' ago' : ''}</dd></dl>
   ${canAct ? '<div class="btnrow"><button class="btn" data-act="resend_verification">Resend verification</button><button class="btn" data-act="send_password_reset">Send password reset</button></div>'
     : `<div class="envnote">${isWriter() ? esc(a.name) + ' does not offer user actions through its API yet.' : ''}</div>`}
-  ${safeUrl(u.adminUrl) ? `<div style="margin-top:8px;font-size:12px;color:var(--muted)">For anything else, open the user in the app's own admin panel:<div class="mono" style="word-break:break-all;margin-top:3px"><a href="${esc(safeUrl(u.adminUrl))}" target="_blank" rel="noopener noreferrer">${esc(u.adminUrl)}</a></div></div>` : ''}
+  ${safeUrl(u.adminUrl) ? `<div class="envnote opt" style="margin-top:8px">Optional shortcut, only if you have your own access to ${esc(a.name)}: <a href="${esc(safeUrl(u.adminUrl))}" target="_blank" rel="noopener noreferrer">open this user in the app</a>. Everything support needs is shown here in the Nexus.</div>` : ''}
   ${missing.length ? `<div class="envnote" style="margin-top:8px">${esc(a.name)} does not share ${missing.map((m) => ({ billing: 'billing', activity: 'activity history', sections: 'app data' })[m]).join(', ')} yet.</div>` : ''}
   <h2 style="margin-left:0;margin-top:18px">Other tickets from this user</h2>
   ${d.otherTickets.length ? d.otherTickets.map((o) => `<button class="otherT" data-id="${esc(o.id)}"><div style="font-weight:500">${esc(o.subject)}</div><div style="font-size:12px;color:var(--muted)">${o.status} · ${rel(o.updatedAt)} ago</div></button>`).join('') : '<div style="color:var(--muted);font-size:13px">None.</div>'}`;
@@ -218,6 +258,7 @@ function renderPanel() {
   el.innerHTML = `<div style="display:flex;align-items:center"><h2 style="margin-left:0">User</h2><button class="btn sm closep" id="closep" style="margin-left:auto">Close</button></div>
   <div class="prof"><div class="av">${esc((u.name || '?').split(' ').map((p) => p[0]).join('').slice(0, 2))}</div><div><b>${esc(u.name)}</b><div class="mono" style="color:var(--muted)">${esc(u.email)}</div></div></div>
   ${tabs.length > 1 ? `<div class="ptabs">${tabs.map(([k, l]) => `<button class="ptab" data-ptab="${k}" aria-selected="${S.ptab === k}">${l}</button>`).join('')}</div>` : ''}
+  ${S.ptab !== 'info' ? '<div class="fullrow"><button class="btn sm" data-full="1">Open full view</button> <button class="btn sm" data-refresh="1">Refresh</button></div>' : ''}
   ${body}`;
   ensurePtab();
 }
@@ -258,6 +299,10 @@ document.addEventListener('click', async (e) => {
   const row = T.closest('[data-id]'); if (row) { openTicket(row.dataset.id); return; }
   const us = T.closest('[data-user]'); if (us) { S.q = us.dataset.user; $('#q').value = S.q; S.apps.clear(); S.status = 'all'; await loadTickets(); setView('inbox'); const f = visible()[0]; if (f) await openTicket(f.id); else renderAll(); return; }
   const mode = T.closest('[data-mode]'); if (mode) { if ($('#draft')) S.drafts[S.sel] = $('#draft').value; S.mode = mode.dataset.mode; renderThread(); $('#draft').focus(); return; }
+  if (T.closest('[data-payall]')) { S.payAll = !S.payAll; renderPanel(); return; }
+  const ins = T.closest('[data-ins]'); if (ins) { const txt = S.ins?.[Number(ins.dataset.ins)]; if (txt) { document.querySelectorAll('.overlay').forEach((o) => o.remove()); const cur = S.drafts[S.sel] || ''; S.drafts[S.sel] = cur ? cur + '\n\n' + txt : txt; S.mode = 'reply'; renderThread(); document.body.classList.remove('show-panel'); const dr = $('#draft'); if (dr) dr.focus(); toast('Added to your reply. Check it before you send.'); } return; }
+  if (T.closest('[data-refresh]')) { const u = S.detail?.user; if (u) { delete S.pdata[u.id + '|' + S.ptab]; try { S.pdata[u.id + '|' + S.ptab] = await api('GET', `/users/${encodeURIComponent(u.id)}/${S.ptab}?refresh=1`); } catch (e) { toast(e.message); } renderPanel(); } return; }
+  if (T.closest('[data-full]')) { const u = S.detail?.user, r = u && S.pdata[u.id + '|' + S.ptab]; if (r && !r.loading && !r.error && r.available !== false) { const title = ({ billing: 'Billing', activity: 'Activity', sections: 'App data' })[S.ptab] + ' for ' + u.name; const o = modal(title, `<div class="fullbody">${S.ptab === 'billing' ? billingView(r, true) : S.ptab === 'activity' ? activityView(r) : sectionsView(r)}</div>`); o.querySelector('.dialog').classList.add('wide'); } return; }
   const pt = T.closest('[data-ptab]'); if (pt) { S.ptab = pt.dataset.ptab; renderPanel(); return; }
   const act = T.closest('[data-act]');
   if (act && S.detail?.user) { const r = await attempt(() => api('POST', `/users/${encodeURIComponent(S.detail.user.id)}/actions`, { action: act.dataset.act })); if (r) toast('Done. The app was asked to ' + act.dataset.act.replace(/_/g, ' ') + '.'); return; }

@@ -15,7 +15,7 @@ const STATE_FILE = path.join(path.dirname(env.DB_FILE), 'mock-state.json');
 const ALL_CAPS = ['tickets.list', 'tickets.get', 'messages.create', 'tickets.update', 'users.get', 'users.search', 'users.tickets', 'health', 'users.actions', 'users.activity'];
 // What each pretend app does NOT offer yet (so the Apps page shows realistic gaps).
 const MISSING = { ira: [], rba: ['users.activity'], rev: [], sla: ['users.activity'], ios: ['users.actions', 'users.activity'], chw: ['users.actions', 'users.activity'], ach: [], blm: ['users.search', 'users.activity'] };
-const NO_BILLING = ['ios'], NO_SECTIONS = ['chw', 'sla', 'rba', 'ios'];
+const NO_BILLING = ['ios'], NO_SECTIONS = [];
 const STATUS = { rev: { state: 'degraded', message: 'Bulk validation jobs are running slowly. We are working on it.' }, blm: { state: 'outage', message: 'SSO sign-in is failing for some organisations.' },
   ira: { state: 'operational', message: '' }, rba: { state: 'operational', message: '' }, sla: { state: 'operational', message: '' }, chw: { state: 'operational', message: '' }, ach: { state: 'operational', message: '' } }; // ios has no /status on purpose
 const SLOW = { ios: 1100 }; // artificial health-check delay in ms
@@ -70,20 +70,48 @@ const TICKETS = [
 // ---- sample data for billing, activity and sections (Phase B, spec v4 sections 3, 4 and 9) ----
 const PRICE = { Pro: '29.00', Growth: '49.00', Starter: '15.00', Business: '99.00', Firm: '149.00', Team: '79.00', Annual: '120.00', Monthly: '12.00', 'Org plan': '250.00' };
 const planStatus = (u) => (u.plan === 'Free' ? 'none' : u.account_status === 'trial' ? 'trialing' : u.id === 'u3' ? 'past_due' : 'active');
+const ITEMS = { // what each user has paid for. LMS apps sell per course, so items name the course.
+  u12: [['Annual plan', 'plan', 'active', '120.00', 'yearly', 75], ['Prompt Engineering Basics', 'course', 'active', '49.00', 'one_time', 60], ['AI for Operations', 'course', 'active', '79.00', 'one_time', 30]],
+  u13: [['Monthly plan', 'plan', 'active', '12.00', 'monthly', 1]],
+  u14: [['Org plan (250 seats)', 'plan', 'active', '250.00', 'monthly', 330], ['SSO add-on', 'addon', 'active', '40.00', 'monthly', 200]],
+  u15: [['Org plan (100 seats)', 'plan', 'active', '250.00', 'monthly', 360]],
+  u5: [['Business plan', 'plan', 'active', '99.00', 'monthly', 600], ['50,000 credits', 'credit_pack', 'active', '50.00', 'one_time', 4]]
+};
+const maskEmail = (e) => e.replace(/^(.).*?(@.*)$/, '$1***$2');
 function billingFor(appKey, u) {
   const ps = planStatus(u), paid = ps !== 'none' && ps !== 'trialing';
   const price = PRICE[u.plan] || '0.00';
+  const evs = billingEventsFor(u), lastPaid = evs.find((e) => e.status === 'paid' && /^payment/.test(e.type));
   return { user_id: u.id, plan: u.plan, plan_status: ps, billing_period: u.plan === 'Annual' ? 'yearly' : paid || ps === 'trialing' ? 'monthly' : 'none',
     next_renewal_at: paid ? ago(-20 * 1440) : ps === 'trialing' ? ago(-8 * 1440) : null, current_period_end: paid ? ago(-20 * 1440) : null,
     amount_due: ps === 'past_due' ? price : '0.00', currency: 'USD', payment_method_type: ps === 'none' ? 'none' : paid ? 'card' : 'none',
+    last_payment_at: lastPaid ? lastPaid.occurred_at : null, total_paid: evs.filter((e) => e.status === 'paid' && /^payment/.test(e.type)).reduce((t, e) => t + Number(e.amount), 0).toFixed(2),
+    items: (ITEMS[u.id] || (paid ? [[`${u.plan} plan`, 'plan', ps === 'past_due' ? 'past_due' : 'active', price, 'monthly', 200]] : [])).map(([name, type, status, p, period, d]) => ({ name, type, status, price: p, currency: 'USD', period, purchased_at: ago(d * 1440), expires_at: period === 'one_time' ? null : ago(-20 * 1440) })),
     billing_admin_url: `https://admin.${slug(demoName(appKey))}.example/billing/${u.id}` };
 }
 function billingEventsFor(u) {
   const price = PRICE[u.plan] || '0.00', ps = planStatus(u); if (ps === 'none' || ps === 'trialing') return [];
-  const ev = []; const mk = (type, daysAgo, status, extra) => ev.push(Object.assign({ id: `${u.id}-b${ev.length}`, type, occurred_at: ago(daysAgo * 1440), amount: price, currency: 'USD', status, invoice_number: null, description: `${u.plan} plan, ${u.plan === 'Annual' ? 'yearly' : 'monthly'}`, failure_reason: null }, extra || {}));
-  if (u.id === 'u3') { mk('payment_failed', 2, 'failed', { failure_reason: 'card_declined', invoice_number: 'INV-3041' }); mk('invoice_created', 2, 'open', { invoice_number: 'INV-3041' }); }
-  if (u.id === 'u13') { mk('payment_succeeded', 1, 'paid', { invoice_number: 'INV-5520' }); mk('invoice_created', 1, 'paid', { invoice_number: 'INV-5520' }); }
-  else { mk('payment_succeeded', ps === 'past_due' ? 32 : 10, 'paid', { invoice_number: 'INV-2' + u.id.slice(1).padStart(3, '0') }); }
+  const ev = [];
+  const mk = (type, daysAgo, status, extra) => ev.push(Object.assign({ id: `${u.id}-b${ev.length}`, type, occurred_at: ago(daysAgo * 1440), amount: price, currency: 'USD', status, invoice_number: null, description: `${u.plan} plan, ${u.plan === 'Annual' ? 'yearly' : 'monthly'}`,
+    item_name: `${u.plan} plan`, item_type: 'plan', failure_reason: null, payment_method_type: 'card', receipt_status: 'not_applicable', receipt_sent_at: null, invoice_sent_at: null, sent_to: null, document_number: null }, extra || {}));
+  const rec = (days, extra) => Object.assign({ receipt_status: 'sent', receipt_sent_at: ago(days * 1440 - 2), sent_to: maskEmail(u.email) }, extra || {});
+  if (u.id === 'u3') { mk('payment_failed', 2, 'failed', { failure_reason: 'card_declined', invoice_number: 'INV-3041', invoice_sent_at: ago(2 * 1440 + 5), receipt_status: 'not_sent' }); mk('invoice_created', 2, 'open', { invoice_number: 'INV-3041', invoice_sent_at: ago(2 * 1440 + 5), sent_to: maskEmail(u.email) }); }
+  if (u.id === 'u12') {
+    mk('payment_succeeded', 75, 'paid', rec(75, { invoice_number: 'INV-4101', amount: '120.00', description: 'Annual plan', item_name: 'Annual plan', receipt_number: 'RCT-4101' }));
+    mk('payment_succeeded', 60, 'paid', rec(60, { invoice_number: 'INV-4188', amount: '49.00', description: 'Course purchase', item_name: 'Prompt Engineering Basics', item_type: 'course' }));
+    mk('payment_succeeded', 30, 'paid', rec(30, { invoice_number: 'INV-4290', amount: '79.00', description: 'Course purchase', item_name: 'AI for Operations', item_type: 'course', receipt_status: 'failed', receipt_sent_at: null }));
+    mk('payment_failed', 31, 'failed', { invoice_number: 'INV-4289', amount: '79.00', description: 'Course purchase', item_name: 'AI for Operations', item_type: 'course', failure_reason: 'authentication_failed', receipt_status: 'not_sent' });
+    mk('payment_succeeded', 12, 'paid', rec(12, { invoice_number: 'INV-4360', amount: '19.00', description: 'Certificate fee', item_name: 'Certificate: Prompt Engineering Basics', item_type: 'addon' }));
+    mk('payment_succeeded', 8, 'paid', rec(8, { invoice_number: 'INV-4402', amount: '9.00', description: 'Course purchase', item_name: 'Data Literacy Starter', item_type: 'course' }));
+  } else if (u.id === 'u13') {
+    mk('payment_succeeded', 1, 'paid', rec(1, { invoice_number: 'INV-5520', document_number: 'RCT-5520' })); mk('invoice_created', 1, 'paid', { invoice_number: 'INV-5520', invoice_sent_at: ago(1 * 1440 - 1), sent_to: maskEmail(u.email) });
+  } else if (u.id === 'u5') {
+    mk('payment_succeeded', 4, 'paid', rec(4, { invoice_number: 'INV-6012', amount: '50.00', description: 'Credit pack', item_name: '50,000 credits', item_type: 'credit_pack' }));
+    for (let m = 1; m <= 5; m++) mk('payment_succeeded', 20 + m * 30, 'paid', rec(20 + m * 30, { invoice_number: 'INV-59' + (10 + m) }));
+  } else if (u.id !== 'u3') {
+    for (let m = 0; m < 4; m++) mk('payment_succeeded', ps === 'past_due' ? 32 : 10 + m * 30, 'paid', rec(10 + m * 30, { invoice_number: `INV-2${u.id.slice(1).padStart(3, '0')}${m}`, receipt_status: m === 3 ? 'not_sent' : 'sent', receipt_sent_at: m === 3 ? null : ago((10 + m * 30) * 1440 - 2) }));
+  }
+  if (u.id === 'u3') mk('payment_succeeded', 32, 'paid', rec(32, { invoice_number: 'INV-2003' }));
   mk('plan_changed', 120, 'paid', { amount: '0.00', description: `Changed to ${u.plan}` });
   return ev.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
 }
@@ -99,6 +127,10 @@ function activityFor(u) {
   return ev.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
 }
 const SEC = {
+  rba: (u) => [{ id: 'campaigns', title: 'Campaigns', layout: 'table', columns: [{ key: 'name', label: 'Campaign' }, { key: 'sent', label: 'Sent' }, { key: 'state', label: 'State' }], rows: u.id === 'u3' ? [{ name: 'Product Managers', sent: '140 of 280', state: 'Day 2 email failed', status: 'error' }, { name: 'Designers', sent: '90 of 90', state: 'Completed', status: 'ok' }] : [{ name: 'Test campaign', sent: '20 of 20', state: 'Completed', status: 'ok' }] }],
+  sla: (u) => [{ id: 'docs', title: 'Documents analysed', layout: 'metrics', metrics: [{ label: 'This month', value: u.id === 'u7' ? '38' : '12' }, { label: 'Remaining on plan', value: u.id === 'u7' ? '62' : '18' }, { label: 'Failed checks', value: u.id === 'u7' ? '1' : '0' }] }],
+  chw: () => [{ id: 'models', title: 'Models and imports', layout: 'table', columns: [{ key: 'name', label: 'Item' }, { key: 'when', label: 'When' }, { key: 'result', label: 'Result' }], rows: [{ name: 'Customer file import', when: '7 days ago', result: '60 accounts re-scored', status: 'warning' }, { name: 'Churn model v2', when: '30 days ago', result: 'Trained', status: 'ok' }] }],
+  ios: () => [{ id: 'sessions', title: 'Interview sessions', layout: 'table', columns: [{ key: 'kind', label: 'Session' }, { key: 'length', label: 'Recorded' }, { key: 'score', label: 'Score' }], rows: [{ kind: 'Mock interview (Android)', length: '0 s', score: 'n/a', status: 'error' }, { kind: 'Behavioural practice', length: '14 min', score: '42 / 100', status: 'warning' }] }],
   ira: (u) => [{ id: 'usage', title: 'Resume usage', layout: 'summary', items: [{ label: 'Resumes created', value: u.plan === 'Free' ? '3' : '14' }, { label: 'Exports this month', value: u.id === 'u1' ? '6' : '1' }, { label: 'Default template', value: u.id === 'u1' ? 'Template v3' : 'Classic' }] }],
   rev: (u) => [{ id: 'credits', title: 'Usage and credits', layout: 'summary', items: [{ label: 'Credits left', value: u.id === 'u5' ? '2,140' : '300' }, { label: 'Rows validated this month', value: u.id === 'u5' ? '112,400' : '260' }, { label: 'API access', value: u.account_status === 'trial' ? 'Not included in trial' : 'Enabled' }] },
     { id: 'jobs', title: 'Recent jobs', layout: 'table', columns: [{ key: 'job', label: 'Job' }, { key: 'rows', label: 'Rows' }, { key: 'state', label: 'State' }], rows: u.id === 'u5' ? [{ job: 'Q4 customer list', rows: '48,000', state: 'Stuck at 62%', status: 'error' }, { job: 'Webinar leads', rows: '6,200', state: 'Completed', status: 'ok' }] : [{ job: 'Test list', rows: '120', state: 'Completed', status: 'ok' }] }],
@@ -125,6 +157,13 @@ function seedState() {
     }));
     st.apps[app].tickets.push({ id, subject, status, priority, channel, user_id: uid, user_email: st.apps[app].users[uid].email, assignee,
       created_at: messages[0].created_at, updated_at: messages[messages.length - 1].created_at, messages });
+  }
+  const extra = Number(process.env.NEXUS_MOCK_EXTRA) || 0; // testing aid: many extra tickets, each from its own user
+  for (let i = 0; i < extra; i++) {
+    const id = `x${i}`, tid = String(st.seq++), when = ago(600 + i);
+    st.apps.ira.users[id] = { id, name: `Test User ${i}`, email: `test${i}@example.test`, plan: 'Pro', account_status: 'active', created_at: ago(5000), last_active_at: when, admin_url: '' };
+    st.apps.ira.tickets.push({ id: tid, subject: `Bulk test ticket ${i}`, status: 'open', priority: 'normal', channel: 'email', user_id: id, user_email: `test${i}@example.test`, assignee: null, created_at: when, updated_at: when,
+      messages: [{ id: `${tid}-m0`, ticket_id: tid, type: 'user', author: `Test User ${i}`, body_text: 'Hello', attachments: [], created_at: when }] });
   }
   return st;
 }
@@ -196,7 +235,8 @@ function start() {
 
   // --- the Support API from the integration spec ---
   const r = express.Router({ mergeParams: true });
-  r.use((req, res, next) => {
+  r.use(async (req, res, next) => {
+    if (Number(process.env.NEXUS_MOCK_DELAY)) await new Promise((ok) => setTimeout(ok, Number(process.env.NEXUS_MOCK_DELAY)));
     const k = req.params.app;
     if (!state.apps[k]) return err(res, 404, 'not_found', 'Unknown app');
     if (req.headers.authorization !== `Bearer ${mockKey(k)}`) return err(res, 401, 'unauthorized', 'Invalid API key');
@@ -213,7 +253,7 @@ function start() {
     const { status, assignee, updated_since, q } = req.query;
     if (status) list = list.filter((t) => t.status === status);
     if (assignee) list = list.filter((t) => t.assignee === assignee);
-    if (updated_since) list = list.filter((t) => t.updated_at > updated_since);
+    if (updated_since && !process.env.NEXUS_MOCK_NOSINCE) list = list.filter((t) => t.updated_at > updated_since);
     if (q) list = list.filter((t) => (t.subject + ' ' + t.messages.map((m) => m.body_text).join(' ')).toLowerCase().includes(String(q).toLowerCase()));
     list.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 100);

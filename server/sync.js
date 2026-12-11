@@ -5,6 +5,14 @@ const adapter = require('./adapter');
 const { APPS } = require('./apps');
 
 const USER_TTL_MS = 60 * 60 * 1000;
+const CONCURRENCY = Number(process.env.NEXUS_SYNC_CONCURRENCY) || 8;            // how many tickets are fetched from one app at the same time
+const EXTRAS_EVERY_MS = 5 * 60 * 1000; // app status and manifest change rarely, so ask every 5 minutes, not every minute
+
+// Runs fn over items, at most n at a time.
+async function pool(items, n, fn) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const it = items[i++]; await fn(it); } }));
+}
 
 async function upsertTicket(app, t) {
   if (!t || t.id === undefined || t.id === null) throw new Error(`a ticket from ${app.name} has no "id" field. It sent: ${JSON.stringify(t).slice(0, 160)}`);
@@ -56,9 +64,13 @@ async function syncApp(app, { full = false } = {}) {
   const since = full ? undefined : st?.last_sync;
   const started = new Date(Date.now() - 5000).toISOString(); // small overlap so nothing slips between runs
   let cursor, n = 0;
+  // What we already hold, so a ticket that has not changed is never downloaded again. Some apps ignore
+  // updated_since and return every ticket each time; without this check each cycle would re-fetch them all.
+  const known = new Map((await all('SELECT ext_id, updated_at FROM tickets WHERE app = ?', app.key)).map((r) => [r.ext_id, r.updated_at]));
   do {
     const page = await adapter.listTickets(app, { updated_since: since, limit: 100, cursor });
-    for (const item of page.items) { await syncTicket(app, item.id); n++; }
+    const changed = page.items.filter((it) => it.id !== undefined && known.get(String(it.id)) !== (it.updated_at ?? it.created_at));
+    await pool(changed, CONCURRENCY, async (item) => { await syncTicket(app, item.id); n++; });
     cursor = page.next_cursor;
   } while (cursor);
   await run('INSERT INTO sync_state (app, last_sync) VALUES (?,?) ON CONFLICT(app) DO UPDATE SET last_sync = excluded.last_sync', app.key, started);
@@ -73,30 +85,49 @@ async function syncAppTracked(app, opts) {
   try { const n = await syncApp(app, opts); await recordSync(app, n, null); return n; } catch (e) { await recordSync(app, 0, e.message); throw e; }
 }
 
-async function checkHealth(app) {
+const lastExtras = {};
+async function checkHealth(app, force = false) {
   if (!app.enabled) return;
   const t0 = Date.now();
   let ok = 0, caps = null, error = null;
-  let status = null, manifest = null;
   try { const h = await adapter.health(app); if (!h || typeof h !== 'object') throw new Error(`${app.name} answered GET /health with an empty or non-JSON reply. The address is probably not the Support API root, or the app has not built the endpoints in the integration spec yet.`); ok = h.status === 'ok' ? 1 : 0; caps = Array.isArray(h.capabilities) ? h.capabilities : (h.capabilities && typeof h.capabilities === 'object' ? Object.keys(h.capabilities).filter((k) => h.capabilities[k]) : []);
     // spec v4 flags -> the older endpoint names the Apps page uses
     if (caps.includes('actions') && !caps.includes('users.actions')) caps.push('users.actions');
     if (caps.includes('activity') && !caps.includes('users.activity')) caps.push('users.activity');
-    // optional extras: status and manifest. Failure here never marks the app as down.
-    status = await adapter.getStatus(app).then((s) => (s && ['operational', 'degraded', 'outage'].includes(s.state) ? { state: s.state, message: String(s.message || '').slice(0, 300), updatedAt: s.updated_at || null } : null)).catch(() => null);
-    manifest = caps.includes('sections') || caps.includes('billing') ? await adapter.getManifest(app).then((m) => (m && typeof m === 'object' ? { userLabel: m.user_label || null, adminUrl: m.admin_url || null, statusPageUrl: m.status_page_url || null, sections: Array.isArray(m.sections) ? m.sections.map((x) => ({ id: x.id, title: x.title, layout: x.layout })) : [] } : null)).catch(() => null) : null;
   } catch (e) { error = e.message; }
-  await run(`INSERT INTO app_health (app, checked_at, ok, latency_ms, capabilities, error, app_status, manifest) VALUES (?,?,?,?,?,?,?,?)
-       ON CONFLICT(app) DO UPDATE SET checked_at=excluded.checked_at, ok=excluded.ok, latency_ms=excluded.latency_ms, capabilities=excluded.capabilities, error=excluded.error, app_status=excluded.app_status, manifest=excluded.manifest`,
-  app.key, new Date().toISOString(), ok, Date.now() - t0, JSON.stringify(caps), error, status ? JSON.stringify(status) : null, manifest ? JSON.stringify(manifest) : null);
+  await run(`INSERT INTO app_health (app, checked_at, ok, latency_ms, capabilities, error) VALUES (?,?,?,?,?,?)
+       ON CONFLICT(app) DO UPDATE SET checked_at=excluded.checked_at, ok=excluded.ok, latency_ms=excluded.latency_ms, capabilities=excluded.capabilities, error=excluded.error`,
+  app.key, new Date().toISOString(), ok, Date.now() - t0, JSON.stringify(caps), error);
+  // optional extras (status, manifest), fetched in parallel and only now and then. Failure here never marks the app as down.
+  if (ok && caps && (force || !lastExtras[app.key] || Date.now() - lastExtras[app.key] > EXTRAS_EVERY_MS)) {
+    lastExtras[app.key] = Date.now();
+    const [st, mf] = await Promise.all([
+      adapter.getStatus(app).then((x) => (x && ['operational', 'degraded', 'outage'].includes(x.state) ? { state: x.state, message: String(x.message || '').slice(0, 300), updatedAt: x.updated_at || null } : null)).catch(() => null),
+      caps.includes('sections') || caps.includes('billing') ? adapter.getManifest(app).then((m) => (m && typeof m === 'object' ? { userLabel: m.user_label || null, adminUrl: m.admin_url || null, statusPageUrl: m.status_page_url || null, sections: Array.isArray(m.sections) ? m.sections.map((x) => ({ id: x.id, title: x.title, layout: x.layout })) : [] } : null)).catch(() => null) : null
+    ]);
+    await run('UPDATE app_health SET app_status = ?, manifest = ? WHERE app = ?', st ? JSON.stringify(st) : null, mf ? JSON.stringify(mf) : null, app.key);
+  }
 }
 
 const lastLogged = {};
-async function syncAll(opts) {
+const running = {};   // an app that is still being synced is skipped, so slow apps do not pile up work
+const failures = {};  // consecutive failed rounds per app
+const retryAt = {};   // an app that keeps failing is asked less often, so one dead app cannot slow the rest
+async function syncAll(opts = {}) {
   const results = {};
   await Promise.all(APPS.map(async (app) => {
-    try { await checkHealth(app); results[app.key] = await syncAppTracked(app, opts); lastLogged[app.key] = null; }
-    catch (e) { results[app.key] = `error: ${e.message}`; if (lastLogged[app.key] !== e.message) console.warn(`[sync ${app.key}] ${e.message}`); lastLogged[app.key] = e.message; }
+    if (running[app.key]) { results[app.key] = 'still syncing'; return; }
+    if (!opts.full && failures[app.key] >= 3 && Date.now() < (retryAt[app.key] || 0)) { results[app.key] = 'paused after repeated errors, retrying soon'; return; }
+    running[app.key] = true; const t0 = Date.now();
+    try {
+      // health check and ticket sync run side by side
+      const [, n] = await Promise.all([checkHealth(app, !!opts.full), syncAppTracked(app, opts)]);
+      results[app.key] = n; lastLogged[app.key] = null; failures[app.key] = 0;
+    } catch (e) {
+      results[app.key] = `error: ${e.message}`; failures[app.key] = (failures[app.key] || 0) + 1;
+      retryAt[app.key] = Date.now() + Math.min(5 * 60000, 30000 * 2 ** failures[app.key]);
+      if (lastLogged[app.key] !== e.message) console.warn(`[sync ${app.key}] ${e.message}`); lastLogged[app.key] = e.message;
+    } finally { running[app.key] = false; (adapter.stats[app.key] ||= { calls: 0, errors: 0 }).lastSyncMs = Date.now() - t0; }
   }));
   return results;
 }
