@@ -57,8 +57,9 @@ async function update(key, f) {
   const a = byKey[key]; if (!a) throw new Error('Unknown application.');
   const sets = [], args = [];
   if (f.name !== undefined) { const n = String(f.name).trim().slice(0, 60); if (!n) throw new Error('Enter a name.'); sets.push('name = ?'); args.push(n); }
-  if (f.baseUrl !== undefined) { sets.push('base_url = ?'); args.push(cleanUrl(f.baseUrl)); sets.push('mock = 0'); }
-  if (f.apiKey) { const k = String(f.apiKey).trim(); sets.push('api_key_enc = ?', 'key_hint = ?', 'mock = 0'); args.push(enc(k), hint(k)); }
+  if (f.baseUrl !== undefined) { sets.push('base_url = ?'); args.push(cleanUrl(f.baseUrl)); }
+  if (f.apiKey) { const k = String(f.apiKey).trim(); sets.push('api_key_enc = ?', 'key_hint = ?'); args.push(enc(k), hint(k)); }
+  if (f.baseUrl !== undefined || f.apiKey) sets.push('mock = 0'); // once, whichever of the two changed
   if (f.enabled !== undefined) { sets.push('enabled = ?'); args.push(f.enabled ? 1 : 0); }
   let secret = null;
   if (f.newSecret) { secret = String(f.newSecret).trim() || randomSecret(); sets.push('secret_enc = ?'); args.push(enc(secret)); }
