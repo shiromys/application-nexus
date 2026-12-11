@@ -98,10 +98,10 @@ function renderTabs() {
 function renderList() {
   const list = visible();
   if (!S.boot.apps.length) { $('#list').innerHTML = `<div class="empty">No applications are connected yet.${isAdmin() ? '<br><br><button class="btn primary" data-do="addapp">Add your first application</button>' : ' Ask an admin to add one.'}</div>`; return; }
-  if (!list.length) { $('#list').innerHTML = '<div class="empty">No tickets match these filters.</div>'; return; }
+  if (!list.length) { $('#list').innerHTML = '<div class="empty"><b>Nothing here</b>No tickets match these filters. Clear the search or choose another status.</div>'; return; }
   $('#list').innerHTML = list.map((t) => {
     const a = appBy(t.app), wait = needsReply(t) && minsSince(t.lastAt) > S.sla * 60;
-    return `<button class="row ${t.unread ? 'unread' : ''}" data-id="${esc(t.id)}" aria-current="${t.id === S.sel}">
+    return `<button class="row ${t.unread ? 'unread' : ''}" data-id="${esc(t.id)}" aria-current="${t.id === S.sel}" style="--h:${a.hue}">
       <div class="l1"><span class="dot" style="background:hsl(${a.hue} 55% 46%)"></span>${esc(a.name)}<span class="t">${rel(t.updatedAt)}</span></div>
       <div class="sub">${esc(t.subject)}</div><div class="pv">${esc(t.userName)}: ${esc(t.preview)}</div>
       <div class="l3">${t.priority === 'urgent' || t.priority === 'high' ? `<span class="pill ${t.priority}">${t.priority}</span>` : ''}${wait ? `<span class="pill wait">waiting ${rel(t.lastAt)}</span>` : ''}
@@ -113,7 +113,7 @@ function escChips(escs) {
 }
 function renderThread() {
   const el = $('#thread'), d = S.detail;
-  if (!d) { el.innerHTML = '<div class="empty" style="margin:auto">Pick a ticket to read the conversation and reply.</div>'; return; }
+  if (!d) { el.innerHTML = '<div class="empty" style="margin:auto"><b>No ticket selected</b>Choose one from the list to read the conversation and reply.</div>'; return; }
   const t = d.ticket, a = appBy(t.app), u = d.user || { name: t.userEmail, email: t.userEmail };
   const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`;
   const w = isWriter(), mode = w ? S.mode : 'reply';
@@ -194,13 +194,13 @@ function billingView(d, wide) {
       <div><span>Total paid</span><b>${money(total, b.currency)}</b></div>
       <div><span>Next renewal</span><b>${b.next_renewal_at ? dshort(b.next_renewal_at) : 'None'}</b>${b.billing_period && b.billing_period !== 'none' ? `<small>${esc(b.billing_period)}</small>` : ''}</div>
       <div><span>Pays by</span><b>${esc((b.payment_method_type || 'none').replace(/_/g, ' '))}</b><small>type only, never card details</small></div></div>
-    ${(b.items || []).length ? `<h3 class="sub">What they have paid for</h3>${(b.items || []).map((i) => `<div class="evrow"><div><b>${esc(i.name)}</b> ${chip(ITYPE[i.type] || i.type)} ${chip(i.status, PLAN_TONE[i.status] ?? (i.status === 'active' ? 'ok' : ''))}</div>
+    ${(b.items || []).length ? `<h3 class="subh">What they have paid for</h3>${(b.items || []).map((i) => `<div class="evrow"><div><b>${esc(i.name)}</b> ${chip(ITYPE[i.type] || i.type)} ${chip(i.status, PLAN_TONE[i.status] ?? (i.status === 'active' ? 'ok' : ''))}</div>
       <div class="evmeta">${money(i.price, i.currency)}${i.period ? ' · ' + esc(String(i.period).replace('_', ' ')) : ''}${i.purchased_at ? ' · since ' + dshort(i.purchased_at) : ''}${i.expires_at ? ' · access until ' + dshort(i.expires_at) : ''}</div></div>`).join('')}` : ''}
-    <h3 class="sub">Payments (${pays.length})</h3>
+    <h3 class="subh">Payments (${pays.length})</h3>
     ${pays.length ? shown.map((e, i) => payRow(e, wide, i)).join('') : '<div class="envnote">No payments recorded yet.</div>'}
     ${!wide && pays.length > 5 ? `<button class="btn sm" data-payall="1">${S.payAll ? 'Show only the last 5' : `Show all ${pays.length} payments`}</button>` : ''}
     ${d.eventsError ? '<div class="envnote" style="color:var(--crit)">The app did not return its payment list, so only the summary above is shown.</div>' : ''}
-    ${other.length ? `<h3 class="sub">Other billing activity</h3>${other.map((e) => `<div class="evrow"><div>${esc(e.description || String(e.type).replace(/_/g, ' '))} ${chip(String(e.type).replace(/_/g, ' '))}</div><div class="evmeta">${dtime(e.occurred_at)}${e.amount && Number(e.amount) ? ' · ' + money(e.amount, e.currency) : ''}${e.invoice_number ? ' · ' + esc(e.invoice_number) : ''}</div>${receiptText(e).length ? `<div class="evmeta">${receiptText(e).map(esc).join(' · ')}</div>` : ''}</div>`).join('')}` : ''}
+    ${other.length ? `<h3 class="subh">Other billing activity</h3>${other.map((e) => `<div class="evrow"><div>${esc(e.description || String(e.type).replace(/_/g, ' '))} ${chip(String(e.type).replace(/_/g, ' '))}</div><div class="evmeta">${dtime(e.occurred_at)}${e.amount && Number(e.amount) ? ' · ' + money(e.amount, e.currency) : ''}${e.invoice_number ? ' · ' + esc(e.invoice_number) : ''}</div>${receiptText(e).length ? `<div class="evmeta">${receiptText(e).map(esc).join(' · ')}</div>` : ''}</div>`).join('')}` : ''}
     <div class="envnote">Everything here is read only. To refund, retry or change a payment, use <b>Escalate to app admin</b> on the ticket.${burl ? ` <span class="opt">Optional: if you have your own access to that app, <a href="${esc(burl)}" target="_blank" rel="noopener noreferrer">open this user's billing there</a>.</span>` : ''}</div>`;
 }
 const AEV = { signup: 'Sign-up', sign_in: 'Sign-in', sign_in_failed: 'Sign-in failed', action: 'Action', error: 'Error', plan_change: 'Plan', payment: 'Payment', ticket: 'Support', other: 'Other' };
@@ -221,7 +221,7 @@ function sectionsView(d) {
     else if (x.layout === 'timeline') body = (x.events || []).map((e) => `<div class="evrow"><div><b>${esc(e.title)}</b></div><div class="evmeta">${dtime(e.at)}${e.detail ? ' · ' + esc(e.detail) : ''}</div></div>`).join('');
     else body = '<div class="envnote">This layout is not supported yet.</div>';
     const au = safeUrl(x.admin_url);
-    return `<h3 class="sub">${esc(x.title)}</h3>${body}${au ? `<div class="envnote"><a href="${esc(au)}" target="_blank" rel="noopener noreferrer">Open in the app</a></div>` : ''}`;
+    return `<h3 class="subh">${esc(x.title)}</h3>${body}${au ? `<div class="envnote"><a href="${esc(au)}" target="_blank" rel="noopener noreferrer">Open in the app</a></div>` : ''}`;
   }).join('') + '<div class="envnote">Read only. This is what the app chose to share.</div>';
 }
 async function ensurePtab() {
@@ -234,7 +234,7 @@ async function ensurePtab() {
 }
 function renderPanel() {
   const d = S.detail, el = $('#panel');
-  if (!d) { el.innerHTML = '<h2>User</h2><div class="empty" style="padding:20px 0">User details appear here.</div>'; return; }
+  if (!d) { el.innerHTML = '<h2>User</h2><div class="empty" style="padding:20px 0"><b>No user yet</b>Open a ticket to see who wrote it, what they pay for and what they did.</div>'; return; }
   const t = d.ticket, u0 = d.user, u = u0, a = appBy(t.app), caps = Array.isArray(a.health?.capabilities) ? a.health.capabilities : null;
   if (!u0) { el.innerHTML = '<h2>User</h2><div class="empty" style="padding:20px 0">This ticket has no user id, so the Nexus cannot look the person up.</div>' + (d.userError ? `<div class="envnote" style="color:var(--crit)">${esc(d.userError)}</div>` : ''); return; }
   const canAct = isWriter() && (!caps || caps.includes('users.actions') || caps.includes('actions'));
@@ -257,7 +257,7 @@ function renderPanel() {
   }
   el.innerHTML = `<div style="display:flex;align-items:center"><h2 style="margin-left:0">User</h2><button class="btn sm closep" id="closep" style="margin-left:auto">Close</button></div>
   <div class="prof"><div class="av">${esc((u.name || '?').split(' ').map((p) => p[0]).join('').slice(0, 2))}</div><div><b>${esc(u.name)}</b><div class="mono" style="color:var(--muted)">${esc(u.email)}</div></div></div>
-  ${tabs.length > 1 ? `<div class="ptabs">${tabs.map(([k, l]) => `<button class="ptab" data-ptab="${k}" aria-selected="${S.ptab === k}">${l}</button>`).join('')}</div>` : ''}
+  ${tabs.length > 1 ? `<div class="ptabs" role="tablist" aria-label="User information">${tabs.map(([k, l]) => `<button class="ptab" role="tab" data-ptab="${k}" aria-selected="${S.ptab === k}">${l}</button>`).join('')}</div>` : ''}
   ${S.ptab !== 'info' ? '<div class="fullrow"><button class="btn sm" data-full="1">Open full view</button> <button class="btn sm" data-refresh="1">Refresh</button></div>' : ''}
   ${body}`;
   ensurePtab();

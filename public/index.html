@@ -4,24 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Application Nexus</title>
+<link rel="icon" type="image/png" href="/favicon.png">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/extra.css">
+<link rel="stylesheet" href="/theme.css">
 </head>
 <body>
 <div id="login" class="loginwrap" hidden>
+  <img class="loginlogo" src="/logo-full.png" alt="Nexus by Shiro Technologies" width="150">
   <form class="logincard" id="loginForm">
-    <h1>Application Nexus</h1>
-    <p class="muted">Sign in to the support console.</p>
+    <h1>Sign in</h1>
+    <p class="muted">One support console for all Shiro Technologies apps.</p>
     <label for="lEmail">Email</label><input id="lEmail" type="email" autocomplete="username" required>
     <label for="lPass">Password</label><input id="lPass" type="password" autocomplete="current-password" required>
     <div id="lErr" class="lerr" role="alert"></div>
     <button class="btn primary" type="submit">Sign in</button>
-    <p class="muted small">Development build. Starter accounts are listed in the terminal window where the server runs.</p>
+    <p class="muted small">Need access? Ask your Nexus administrator to add you. (On a local test copy, the starter accounts are printed in the terminal.)</p>
   </form>
 </div>
 <div id="shell" hidden>
 <header class="top">
-  <div class="brand"><i aria-hidden="true"></i> Application Nexus</div>
+  <div class="brand"><img src="/logo-mark.png" alt="" width="28" height="31"> Application Nexus</div>
   <nav class="views" id="views" aria-label="Sections"></nav>
   <span class="sample" id="envTag" title="Pretend apps are running on this computer"></span>
   <input id="q" class="search" type="search" placeholder="Search tickets, people, emails  ( / )" aria-label="Search tickets">

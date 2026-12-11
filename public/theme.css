@@ -1,0 +1,171 @@
+/* Look and feel. Loaded last, so it only changes how things look, never what they do.
+   To restyle the whole app, change the colours and fonts in the first two blocks. */
+
+/* Inter, the same typeface as shirotechnologies.com. Served from this app, nothing is loaded from outside. */
+@font-face{font-family:'Inter';font-weight:400;font-style:normal;font-display:swap;src:url(/fonts/inter-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:'Inter';font-weight:500;font-style:normal;font-display:swap;src:url(/fonts/inter-latin-500-normal.woff2) format('woff2')}
+@font-face{font-family:'Inter';font-weight:600;font-style:normal;font-display:swap;src:url(/fonts/inter-latin-600-normal.woff2) format('woff2')}
+@font-face{font-family:'Inter';font-weight:700;font-style:normal;font-display:swap;src:url(/fonts/inter-latin-700-normal.woff2) format('woff2')}
+@font-face{font-family:'IBM Plex Mono';font-weight:400;font-style:normal;font-display:swap;src:url(/fonts/ibm-plex-mono-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:'IBM Plex Mono';font-weight:500;font-style:normal;font-display:swap;src:url(/fonts/ibm-plex-mono-latin-500-normal.woff2) format('woff2')}
+
+/* Colours follow the Shiro Technologies brand: Shiro red #cc0000, Shiro black #1a1a1a, white. */
+:root{
+  --font:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --mono:'IBM Plex Mono',ui-monospace,Menlo,monospace;
+  --bg:#f3f4f6; --panel:#ffffff; --panel2:#f9fafb; --ink:#111827; --muted:#555d6b; --line:#e5e7eb;
+  --accent:#cc0000; --accent-ink:#ffffff; --accent-soft:#fdecec;
+  --ok:#17784a; --warn:#a85a00; --crit:#b3261e; --note:#fdf1cc; --note-line:#e6cf86;
+  --chrome:#1a1a1a; --chrome-ink:#f3f4f6; --chrome-muted:#a3a8b0; --chrome-line:#33363b; --signal:#ff5a5a;
+  --r:8px; --shadow:0 1px 2px rgba(17,24,39,.06),0 4px 14px rgba(17,24,39,.06);
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0f0f10; --panel:#1a1a1a; --panel2:#151516; --ink:#f3f4f6; --muted:#a3a8b0; --line:#2e3035;
+  --accent:#ff5a5a; --accent-ink:#1a0000; --accent-soft:#3a1616;
+  --ok:#55cf8d; --warn:#f0a94d; --crit:#f2877d; --note:#2d2812; --note-line:#5a4e1c;
+  --chrome:#0a0a0b; --chrome-line:#2a2c30; --shadow:0 1px 2px rgba(0,0,0,.4),0 4px 14px rgba(0,0,0,.35);}}
+:root[data-theme="dark"]{
+  --bg:#0f0f10; --panel:#1a1a1a; --panel2:#151516; --ink:#f3f4f6; --muted:#a3a8b0; --line:#2e3035;
+  --accent:#ff5a5a; --accent-ink:#1a0000; --accent-soft:#3a1616;
+  --ok:#55cf8d; --warn:#f0a94d; --crit:#f2877d; --note:#2d2812; --note-line:#5a4e1c;
+  --chrome:#0a0a0b; --chrome-line:#2a2c30; --shadow:0 1px 2px rgba(0,0,0,.4),0 4px 14px rgba(0,0,0,.35);}
+
+a{color:var(--accent)}
+a:hover{text-decoration:none}
+.top a{color:var(--signal)}
+
+/* Type scale: 13 small, 15 body, 17 headings, 22 page titles. */
+body{font-size:15px;line-height:1.5;font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
+h1,h2,h3{letter-spacing:-.005em}
+.mono,.row .l1 .t,.app .n{font-family:var(--mono)}
+.rail h2,.panel h2{font-size:13px;text-transform:none;letter-spacing:0;color:var(--muted);font-weight:600;margin:12px 8px 6px}
+.mail h4{text-transform:none;letter-spacing:0;font-size:13px}
+:focus-visible{outline:3px solid var(--signal);outline-offset:2px;border-radius:4px}
+.btn,.vbtn,.tab,.ptab,.mode,.row,.app{transition:background-color .12s,border-color .12s,color .12s}
+
+/* Top bar: the dark chrome frames the work, the work area stays light and quiet. */
+.top{background:var(--chrome);color:var(--chrome-ink);border-bottom:1px solid var(--chrome-line);padding:9px 16px}
+.brand{font-weight:700;letter-spacing:.005em;color:var(--chrome-ink)}
+.brand i{background:var(--signal);border-radius:6px}
+.brand i::after{border-color:var(--chrome)}
+.vbtn{color:var(--chrome-muted);padding:7px 11px}
+.vbtn:hover{background:rgba(255,255,255,.08);color:var(--chrome-ink)}
+.vbtn[aria-current="true"]{background:rgba(255,90,90,.16);color:#fff;font-weight:600;box-shadow:inset 0 -2px 0 var(--signal)}
+.top .search{background:rgba(255,255,255,.07);border-color:var(--chrome-line);color:var(--chrome-ink)}
+.top .search::placeholder{color:var(--chrome-muted)}
+.top .search:focus{background:rgba(255,255,255,.12)}
+.top .btn{background:transparent;color:var(--chrome-ink);border-color:var(--chrome-line)}
+.top .btn:hover{border-color:var(--signal);color:#fff}
+.top .who,.top .sample{color:var(--chrome-muted);background:transparent;border-color:var(--chrome-line)}
+.vbtn .badge,.vbtn .n{font-family:var(--mono);font-size:12px}
+
+/* The one memorable thing: each app keeps its own colour wherever its tickets appear. */
+.row{padding:11px 12px 11px 16px;border-left:4px solid hsl(var(--h,200) 50% 46%);border-bottom:1px solid var(--line)}
+.row:hover{background:var(--panel2)}
+.row[aria-current="true"]{background:var(--accent-soft)}
+.row .sub{font-weight:600;color:var(--ink)}
+.row .pv{font-size:14px}
+.row.unread::before{left:4px;top:15px;background:var(--accent);box-shadow:0 0 0 3px var(--panel)}
+.row.unread .sub{font-weight:700}
+.row .l1{font-size:13px}
+.app{padding:8px 9px;border-radius:var(--r)}
+.app[aria-pressed="true"]{background:var(--accent-soft);font-weight:600}
+.dot{width:11px;height:11px}
+.th-head{padding:16px 22px 14px}
+.th-head h1{font-size:19px;font-weight:700;line-height:1.3}
+.th-head{border-top:0;position:relative}
+.th-head::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--accent)}
+
+/* Surfaces and controls */
+.pill{font-size:12px;padding:2px 8px;font-weight:500}
+.btn{border-radius:var(--r);padding:7px 13px;font-weight:500;min-height:34px}
+.btn.primary{background:var(--accent);box-shadow:0 1px 0 rgba(0,0,0,.15)}
+.btn.primary:hover{filter:brightness(1.08);border-color:var(--accent)}
+.btn.sm{padding:4px 10px;min-height:30px;font-size:13px}
+.tab[aria-selected="true"],.ptab[aria-selected="true"]{font-weight:600;border-bottom-width:3px}
+.msg{border-radius:12px;box-shadow:var(--shadow);padding:12px 15px}
+.msg .who2{font-size:13px}
+.msg .body{line-height:1.55;max-width:70ch}
+.composer textarea{border-radius:10px;padding:11px;font-size:15px}
+.composer textarea:focus{border-color:var(--accent);outline:3px solid var(--signal);outline-offset:0}
+.filters select,.th-meta select,.modes select{border-radius:var(--r)}
+.card,.dialog{border-radius:12px;box-shadow:var(--shadow)}
+.chip2{font-size:12px;padding:1px 8px;font-weight:500;text-transform:none}
+.glance>div{border-radius:10px}
+.glance b{font-size:15px}
+.subh{font-size:14px}
+.appstatus{border-radius:10px}
+.av{background:var(--accent);color:var(--accent-ink);font-weight:700}
+
+/* Empty and waiting screens say what to do next. */
+.empty{padding:44px 24px;color:var(--muted);line-height:1.5}
+.empty b{display:block;color:var(--ink);font-size:16px;font-weight:600;margin-bottom:4px}
+.envnote{font-size:13px;line-height:1.5}
+
+/* Sign-in screen */
+.loginwrap{background:var(--chrome);background-image:radial-gradient(1200px 500px at 80% -10%,rgba(255,90,90,.14),transparent 60%)}
+.logincard{background:var(--panel);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.35);padding:30px}
+.logincard h1{font-size:24px;margin:0 0 4px;font-weight:700}
+
+/* Tables on the Users, Audit and Outbox pages */
+table th{font-weight:600;color:var(--muted);font-size:13px}
+table td,table th{padding-top:9px;padding-bottom:9px}
+tbody tr:hover{background:var(--panel2)}
+
+/* Phones and tablets: bigger touch targets, nothing hidden that is needed, no sideways scrolling. */
+@media (max-width:1180px){
+  .top{gap:10px;padding:8px 12px}
+  .views{order:5;width:100%;margin:0;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:thin}
+  .vbtn{white-space:nowrap}
+}
+@media (max-width:820px){
+  body{font-size:16px}
+  .btn,.vbtn,.tab,.ptab,.mode,select{min-height:42px}
+  .btn.sm{min-height:38px}
+  .row{padding:13px 14px 13px 16px}
+  .th-head{padding:12px 14px}
+  .th-meta{gap:6px}
+  .msgs{padding:12px 12px}
+  .composer{padding:10px 12px 14px}
+  .modes{flex-wrap:wrap}
+  .modes select{margin-left:0;max-width:none;flex:1}
+  .glance{grid-template-columns:1fr 1fr}
+  .dialog,.dialog.wide{width:100vw;max-width:100vw;max-height:100vh;border-radius:0;height:100%}
+  .overlay{padding:0;align-items:stretch}
+  table{display:block;overflow-x:auto}
+  #page{padding:12px}
+}
+@media (max-width:820px){
+  .top{padding:6px 10px;gap:6px 8px}
+  #sim,.top .who,.top .sample{display:none!important}
+  .top .search{order:3;flex:1 1 100%;min-height:38px}
+  .brand{flex:1}
+  .views{order:4}
+  .thread{overflow-y:auto}
+  .th-head h1{font-size:17px}
+  .th-head{padding:10px 12px}
+  .msgs{min-height:160px;overflow:visible;flex:none}
+  .composer textarea{min-height:64px}
+  .crow{flex-wrap:wrap}
+  .crow > span:first-child{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.brand{white-space:nowrap}.brand i{flex:none}
+
+/* Logo */
+.brand img{height:30px;width:auto;flex:none;display:block}
+.brand i{display:none}
+.loginwrap{flex-direction:column;gap:22px}
+.loginlogo{display:block;width:150px;height:auto;max-width:40vw}
+.logincard h1{font-size:22px}
+
+/* Wide nav (admin sees nine tabs): keep the top bar on one line on desktop. */
+@media (min-width:1181px){
+  .top{flex-wrap:nowrap;gap:10px}
+  .views{flex-wrap:nowrap;margin-left:4px}
+  .vbtn{padding:7px 9px;white-space:nowrap}
+  .top .search{flex:1 1 120px;min-width:110px;max-width:240px}
+  .top .sp{flex:0 0 0}
+  #logout,#sim{white-space:nowrap;flex:none}
+}
+@media (min-width:1181px) and (max-width:1560px){#sim{display:none!important}}

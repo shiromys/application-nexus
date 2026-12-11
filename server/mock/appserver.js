@@ -77,6 +77,7 @@ const ITEMS = { // what each user has paid for. LMS apps sell per course, so ite
   u15: [['Org plan (100 seats)', 'plan', 'active', '250.00', 'monthly', 360]],
   u5: [['Business plan', 'plan', 'active', '99.00', 'monthly', 600], ['50,000 credits', 'credit_pack', 'active', '50.00', 'one_time', 4]]
 };
+const planName = (u) => (/plan$/i.test(u.plan) ? u.plan : `${u.plan} plan`);
 const maskEmail = (e) => e.replace(/^(.).*?(@.*)$/, '$1***$2');
 function billingFor(appKey, u) {
   const ps = planStatus(u), paid = ps !== 'none' && ps !== 'trialing';
@@ -86,14 +87,14 @@ function billingFor(appKey, u) {
     next_renewal_at: paid ? ago(-20 * 1440) : ps === 'trialing' ? ago(-8 * 1440) : null, current_period_end: paid ? ago(-20 * 1440) : null,
     amount_due: ps === 'past_due' ? price : '0.00', currency: 'USD', payment_method_type: ps === 'none' ? 'none' : paid ? 'card' : 'none',
     last_payment_at: lastPaid ? lastPaid.occurred_at : null, total_paid: evs.filter((e) => e.status === 'paid' && /^payment/.test(e.type)).reduce((t, e) => t + Number(e.amount), 0).toFixed(2),
-    items: (ITEMS[u.id] || (paid ? [[`${u.plan} plan`, 'plan', ps === 'past_due' ? 'past_due' : 'active', price, 'monthly', 200]] : [])).map(([name, type, status, p, period, d]) => ({ name, type, status, price: p, currency: 'USD', period, purchased_at: ago(d * 1440), expires_at: period === 'one_time' ? null : ago(-20 * 1440) })),
+    items: (ITEMS[u.id] || (paid ? [[planName(u), 'plan', ps === 'past_due' ? 'past_due' : 'active', price, 'monthly', 200]] : [])).map(([name, type, status, p, period, d]) => ({ name, type, status, price: p, currency: 'USD', period, purchased_at: ago(d * 1440), expires_at: period === 'one_time' ? null : ago(-20 * 1440) })),
     billing_admin_url: `https://admin.${slug(demoName(appKey))}.example/billing/${u.id}` };
 }
 function billingEventsFor(u) {
   const price = PRICE[u.plan] || '0.00', ps = planStatus(u); if (ps === 'none' || ps === 'trialing') return [];
   const ev = [];
-  const mk = (type, daysAgo, status, extra) => ev.push(Object.assign({ id: `${u.id}-b${ev.length}`, type, occurred_at: ago(daysAgo * 1440), amount: price, currency: 'USD', status, invoice_number: null, description: `${u.plan} plan, ${u.plan === 'Annual' ? 'yearly' : 'monthly'}`,
-    item_name: `${u.plan} plan`, item_type: 'plan', failure_reason: null, payment_method_type: 'card', receipt_status: 'not_applicable', receipt_sent_at: null, invoice_sent_at: null, sent_to: null, document_number: null }, extra || {}));
+  const mk = (type, daysAgo, status, extra) => ev.push(Object.assign({ id: `${u.id}-b${ev.length}`, type, occurred_at: ago(daysAgo * 1440), amount: price, currency: 'USD', status, invoice_number: null, description: `${planName(u)}, ${u.plan === 'Annual' ? 'yearly' : 'monthly'}`,
+    item_name: planName(u), item_type: 'plan', failure_reason: null, payment_method_type: 'card', receipt_status: 'not_applicable', receipt_sent_at: null, invoice_sent_at: null, sent_to: null, document_number: null }, extra || {}));
   const rec = (days, extra) => Object.assign({ receipt_status: 'sent', receipt_sent_at: ago(days * 1440 - 2), sent_to: maskEmail(u.email) }, extra || {});
   if (u.id === 'u3') { mk('payment_failed', 2, 'failed', { failure_reason: 'card_declined', invoice_number: 'INV-3041', invoice_sent_at: ago(2 * 1440 + 5), receipt_status: 'not_sent' }); mk('invoice_created', 2, 'open', { invoice_number: 'INV-3041', invoice_sent_at: ago(2 * 1440 + 5), sent_to: maskEmail(u.email) }); }
   if (u.id === 'u12') {
