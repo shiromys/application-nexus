@@ -40,6 +40,7 @@ $('#loginForm').addEventListener('submit', async (ev) => {
   try { await api('POST', '/login', { email: $('#lEmail').value, password: $('#lPass').value }); await start(); }
   catch (e) { $('#lErr').textContent = e.message; }
 });
+$('#pwToggle').addEventListener('click', (e) => { const p = $('#lPass'), show = p.type === 'password'; p.type = show ? 'text' : 'password'; e.currentTarget.textContent = show ? 'Hide' : 'Show'; e.currentTarget.setAttribute('aria-pressed', String(show)); e.currentTarget.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); });
 $('#logout').addEventListener('click', async () => { await api('POST', '/logout').catch(() => {}); showLogin(); });
 
 async function start() {
@@ -71,7 +72,7 @@ function visible() {
   const q = S.q.trim().toLowerCase();
   return S.tickets.filter((t) => {
     if (S.apps.size && !S.apps.has(t.app)) return false;
-    if (S.status !== 'all' && t.status !== S.status) return false;
+    if (S.status !== 'all' && t.status !== S.status && q.length < 2) return false; // a search looks through every status
     if (S.pri && t.priority !== S.pri) return false;
     if (S.ass === 'me' && t.assignee !== S.me.email) return false;
     if (S.ass === 'none' && t.assignee) return false;
@@ -99,8 +100,10 @@ function renderTabs() {
 function renderList() {
   const list = visible();
   if (!S.boot.apps.length) { $('#list').innerHTML = `<div class="empty">No applications are connected yet.${isAdmin() ? '<br><br><button class="btn primary" data-do="addapp">Add your first application</button>' : ' Ask an admin to add one.'}</div>`; return; }
-  if (!list.length) { $('#list').innerHTML = '<div class="empty"><b>Nothing here</b>No tickets match these filters. Clear the search or choose another status.</div>'; return; }
-  $('#list').innerHTML = list.map((t) => {
+  if (!list.length) { $('#list').innerHTML = (S.q.trim().length >= 2 ? `<div class="sbar"><span>No results for \u201c${esc(S.q.trim())}\u201d</span><button class="btn sm" data-clearq="1">Clear</button></div>` : '') + '<div class="empty"><b>Nothing here</b>No tickets match these filters. Clear the search or choose another status.</div>'; return; }
+  const sq = S.q.trim();
+  const sbar = sq.length >= 2 ? `<div class="sbar"><span><b>${list.length}</b> ${list.length === 1 ? 'result' : 'results'} for \u201c${esc(sq)}\u201d in all statuses</span><button class="btn sm" data-clearq="1">Clear</button></div>` : '';
+  $('#list').innerHTML = sbar + list.map((t) => {
     const a = appBy(t.app), wait = needsReply(t) && minsSince(t.lastAt) > S.sla * 60;
     return `<button class="row ${t.unread ? 'unread' : ''}" data-id="${esc(t.id)}" aria-current="${t.id === S.sel}" style="--h:${a.hue}">
       <div class="l1"><span class="dot" style="background:hsl(${a.hue} 55% 46%)"></span>${esc(a.name)}<span class="t">${rel(t.updatedAt)}</span></div>
@@ -313,6 +316,7 @@ async function patch(fields) {
 /* ---------- events ---------- */
 document.addEventListener('click', async (e) => {
   const T = e.target;
+  if (T.closest('[data-clearq]')) { await clearSearch(); return; }
   const mt = T.closest('[data-menu]');
   document.querySelectorAll('.menu').forEach((m) => { if (!mt || m.id !== 'menu-' + mt.dataset.menu) { m.hidden = true; const b = document.querySelector(`[data-menu="${m.id.slice(5)}"]`); if (b) b.setAttribute('aria-expanded', 'false'); } });
   if (mt) { const m = $('#menu-' + mt.dataset.menu); m.hidden = !m.hidden; mt.setAttribute('aria-expanded', String(!m.hidden)); return; }
@@ -363,7 +367,13 @@ document.addEventListener('change', async (e) => {
   if (id === 'aapp') { af.app = e.target.value; $('#atbody').innerHTML = auditRows(); }
 });
 let qTimer;
-$('#q').addEventListener('input', (e) => { S.q = e.target.value; clearTimeout(qTimer); qTimer = setTimeout(async () => { await loadTickets(); renderTabs(); renderList(); }, 250); });
+async function runSearch() { await loadTickets(); if (S.view !== 'inbox') await setView('inbox'); renderTabs(); renderList(); }
+async function clearSearch() { S.q = ''; $('#q').value = ''; await runSearch(); }
+$('#q').addEventListener('input', (e) => { S.q = e.target.value; clearTimeout(qTimer); qTimer = setTimeout(runSearch, 250); });
+$('#q').addEventListener('keydown', async (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); clearTimeout(qTimer); await runSearch(); const f = visible()[0]; if (f) await openTicket(f.id); }
+  if (e.key === 'Escape') { e.preventDefault(); await clearSearch(); e.target.blur(); }
+});
 document.addEventListener('input', (e) => {
   if (e.target.id === 'draft') S.drafts[S.sel] = e.target.value;
   if (e.target.id === 'uq') { uf.q = e.target.value; clearTimeout(loadUsers.h); loadUsers.h = setTimeout(loadUsers, 250); }

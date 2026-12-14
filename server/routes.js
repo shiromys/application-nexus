@@ -104,8 +104,8 @@ api.get('/tickets', async (req, res) => {
   if (assignee === 'none') where.push('t.assignee IS NULL');
   if (q) {
     const like = `%${String(q).toLowerCase().slice(0, 80)}%`;
-    where.push(`(LOWER(t.subject) LIKE ? OR LOWER(t.user_email) LIKE ? OR EXISTS (SELECT 1 FROM messages m WHERE m.app = t.app AND m.ext_id = t.ext_id AND LOWER(m.body_text) LIKE ?))`);
-    args.push(like, like, like);
+    where.push(`(LOWER(t.subject) LIKE ? OR LOWER(t.user_email) LIKE ? OR LOWER(u.name) LIKE ? OR LOWER(t.app || '-' || t.ext_id) LIKE ? OR EXISTS (SELECT 1 FROM messages m WHERE m.app = t.app AND m.ext_id = t.ext_id AND LOWER(m.body_text) LIKE ?))`);
+    args.push(like, like, like, like, like);
   }
   const rows = await all(`SELECT t.*, u.name AS user_name,
       (SELECT body_text FROM messages m WHERE m.app = t.app AND m.ext_id = t.ext_id ORDER BY created_at DESC LIMIT 1) AS preview,

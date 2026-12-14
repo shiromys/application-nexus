@@ -12,16 +12,30 @@
 </head>
 <body>
 <div id="login" class="loginwrap" hidden>
-  <img class="loginlogo" src="/logo-full.png" alt="Nexus by Shiro Technologies" width="150">
-  <form class="logincard" id="loginForm">
-    <h1>Sign in</h1>
-    <p class="muted">One support console for all Shiro Technologies apps.</p>
-    <label for="lEmail">Email</label><input id="lEmail" type="email" autocomplete="username" required>
-    <label for="lPass">Password</label><input id="lPass" type="password" autocomplete="current-password" required>
-    <div id="lErr" class="lerr" role="alert"></div>
-    <button class="btn primary" type="submit">Sign in</button>
-    <p class="muted small">Need access? Ask your Nexus administrator to add you. (On a local test copy, the starter accounts are printed in the terminal.)</p>
-  </form>
+  <section class="lbrand" aria-label="About Application Nexus">
+    <img class="llogo" src="/logo-full.png" alt="Nexus by Shiro Technologies" width="150">
+    <div class="lcopy">
+      <h2>Every Shiro app's support, in one place.</h2>
+      <ul class="lpoints">
+        <li><b>One inbox</b><span>Tickets from all our apps, answered from a single screen.</span></li>
+        <li><b>The whole customer</b><span>Billing, receipts and activity sit right beside each ticket.</span></li>
+        <li><b>Safe by design</b><span>Billing and activity are read only. Nothing here can change a payment.</span></li>
+      </ul>
+    </div>
+    <p class="lfoot">Shiro Technologies</p>
+  </section>
+  <section class="lform">
+    <form class="logincard" id="loginForm">
+      <h1>Welcome back</h1>
+      <p class="lsub">Sign in to the support console.</p>
+      <label for="lEmail">Email</label><input id="lEmail" type="email" autocomplete="username" required placeholder="you@shirotechnologies.com">
+      <label for="lPass">Password</label>
+      <div class="pw"><input id="lPass" type="password" autocomplete="current-password" required placeholder="Your password"><button type="button" class="pwtoggle" id="pwToggle" aria-label="Show password" aria-pressed="false">Show</button></div>
+      <div id="lErr" class="lerr" role="alert"></div>
+      <button class="btn primary" type="submit">Sign in</button>
+      <p class="muted small">Need access? Ask your Nexus administrator to add you. (On a local test copy, the starter accounts are printed in the terminal.)</p>
+    </form>
+  </section>
 </div>
 <div id="shell" hidden>
 <header class="top">
