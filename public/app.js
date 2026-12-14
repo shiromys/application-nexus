@@ -95,7 +95,7 @@ function renderRail() {
 function renderTabs() {
   const base = S.tickets.filter((t) => !S.apps.size || S.apps.has(t.app));
   const c = (s) => (s === 'all' ? base.length : base.filter((t) => t.status === s).length);
-  $('#tabs').innerHTML = [['open', 'Open'], ['pending', 'Pending'], ['resolved', 'Resolved'], ['all', 'All']].map(([k, l]) => `<button class="tab" role="tab" data-status="${k}" aria-selected="${S.status === k}">${l} <span class="mono">${c(k)}</span></button>`).join('');
+  $('#tabs').innerHTML = [['open', 'Open'], ['pending', 'Pending'], ['resolved', 'Resolved'], ['closed', 'Closed'], ['all', 'All']].map(([k, l]) => `<button class="tab" role="tab" data-status="${k}" aria-selected="${S.status === k}">${l} <span class="mono">${c(k)}</span></button>`).join('');
 }
 function renderList() {
   const list = visible();
