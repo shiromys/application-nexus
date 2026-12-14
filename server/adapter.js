@@ -66,7 +66,7 @@ async function call(app, method, path, { query, body, agent, idem } = {}) {
   if (!res.ok) {
     s.errors++;
     const where = `${method} ${url.origin}${url.pathname}`;
-    const hint = res.status === 404 ? ' The app has no Support API at this address yet. Check the address, or ask its team to build the endpoints in the integration spec.'
+    const hint = res.status === 404 ? (data?.error?.message || data?.message ? ' The app has no record under this id.' : ' The app has no Support API at this address yet. Check the address, or ask its team to build the endpoints in the integration spec.')
       : res.status === 401 || res.status === 403 ? ' The app rejected the API key. Check the key and its permissions.'
       : data && !data.error && res.headers.get('content-type')?.includes('html') ? ' It returned a web page, not API data, so this address may be the admin website rather than the API.' : '';
     throw new AppError((data?.error?.message || `${app.name} answered ${res.status} for ${where}.`) + hint, res.status);

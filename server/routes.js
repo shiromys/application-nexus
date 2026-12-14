@@ -118,13 +118,17 @@ api.get('/tickets', async (req, res) => {
 });
 
 api.get('/tickets/:id', ah(async (req, res) => {
-  const t = await loadTicket(req, res); if (!t) return;
+  let t = await loadTicket(req, res); if (!t) return;
+  if (!t.user_ext_id && t.user_email && byKey[t.app]) { // the app sent only an email: ask it who that is, and remember the id
+    const id = await sync.resolveUserId(byKey[t.app], null, t.user_email);
+    if (id) { await run('UPDATE tickets SET user_ext_id = ? WHERE app = ? AND ext_id = ?', id, t.app, t.ext_id); t = await get('SELECT * FROM tickets WHERE app = ? AND ext_id = ?', t.app, t.ext_id); }
+  }
   const msgs = await all('SELECT * FROM messages WHERE app = ? AND ext_id = ? ORDER BY created_at, msg_id', t.app, t.ext_id);
   let u = await get('SELECT * FROM users WHERE app = ? AND ext_id = ?', t.app, t.user_ext_id), userError = null;
   if (!u && t.user_ext_id && byKey[t.app]) { // not stored yet: ask the app right now, and say why if it will not answer
     const r = await sync.ensureUser(byKey[t.app], t.user_ext_id, { force: true, email: t.user_email });
     if (r.ok) u = await get('SELECT * FROM users WHERE app = ? AND ext_id = ?', t.app, t.user_ext_id); else userError = r.error;
-  } else if (!u) userError = 'This ticket has no user id, so the app cannot be asked about the person.';
+  } else if (!u) userError = t.user_email ? `${byKey[t.app]?.name || 'The app'} sent only the email address ${t.user_email} with this ticket, and could not match it to a user (it may not support searching users by email). Ask the app team to include the user id on every ticket.` : 'This ticket has no user id and no email, so the app cannot be asked about the person.';
   const others = await all('SELECT * FROM tickets WHERE app = ? AND user_ext_id = ? AND ext_id != ? ORDER BY updated_at DESC LIMIT 10', t.app, t.user_ext_id, t.ext_id);
   const escs = (await all('SELECT * FROM escalations WHERE app = ? AND ticket_ext_id = ? ORDER BY raised_at DESC', t.app, t.ext_id)).map(esc.shape);
   if (t.unread) await run('UPDATE tickets SET unread = 0 WHERE app = ? AND ext_id = ?', t.app, t.ext_id);
@@ -196,7 +200,16 @@ for (const [path, def] of Object.entries(PB)) {
     // a short in-memory cache (30 s) so clicking back and forth between tabs is instant; ?refresh=1 skips it
     const ck = `${app}:${ext}:${path}`, hit = PB_CACHE.get(ck);
     let data = hit && Date.now() - hit.at < 30000 && !req.query.refresh ? hit.data : null;
-    if (!data) { data = await def.load(byKey[app], ext); PB_CACHE.set(ck, { at: Date.now(), data }); if (PB_CACHE.size > 500) PB_CACHE.delete(PB_CACHE.keys().next().value); }
+    if (!data) {
+      try { data = await def.load(byKey[app], ext); }
+      catch (e) { // the id on this ticket may differ from the one the app uses now (same person, older ticket): find it by email and retry
+        if (e.status !== 404) throw e;
+        const em = (await get('SELECT email FROM users WHERE app = ? AND ext_id = ?', app, ext))?.email || (await get('SELECT user_email AS email FROM tickets WHERE app = ? AND user_ext_id = ? AND user_email IS NOT NULL LIMIT 1', app, ext))?.email;
+        const real = em ? await sync.resolveUserId(byKey[app], ext, em) : null;
+        if (!real || String(real) === String(ext)) throw e;
+        data = await def.load(byKey[app], real);
+      }
+      PB_CACHE.set(ck, { at: Date.now(), data }); if (PB_CACHE.size > 500) PB_CACHE.delete(PB_CACHE.keys().next().value); }
     await audit(req.agent.name, app, `Viewed ${def.label}`, `${app}:${ext}`);
     res.json(Object.assign({ available: true }, data));
   }));

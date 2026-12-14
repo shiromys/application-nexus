@@ -169,3 +169,12 @@ tbody tr:hover{background:var(--panel2)}
   #logout,#sim{white-space:nowrap;flex:none}
 }
 @media (min-width:1181px) and (max-width:1560px){#sim{display:none!important}}
+
+/* Data tab tiles: never cut words, whatever the panel width */
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px}
+.metrics div{min-width:0;overflow-wrap:anywhere;word-break:normal;padding:8px 10px}
+.metrics b{font-size:15px;line-height:1.25;overflow-wrap:anywhere}
+.metrics span{display:block;margin-top:2px;line-height:1.35;overflow-wrap:anywhere}
+.secempty{font-size:13px;color:var(--muted);margin:4px 0}
+.metrics b small{font-size:12px;font-weight:600;color:var(--muted);overflow-wrap:normal}
+.metrics div{overflow-wrap:break-word}

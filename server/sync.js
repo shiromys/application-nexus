@@ -62,10 +62,24 @@ async function ensureUser(app, extId, { force = false, email = null } = {}) {
     return { ok: false, error: msg };
   }
 }
+// Finds the id the app itself uses for a person, from the id on the ticket and/or the email. Returns null if the app cannot say.
+async function resolveUserId(app, extId, email) {
+  if (email) { // first, a person this Nexus already knows under the same email (other tickets of theirs got through)
+    const k = await get('SELECT ext_id FROM users WHERE app = ? AND LOWER(email) = LOWER(?) AND ext_id <> ? LIMIT 1', app.key, email, extId || '');
+    if (k) return String(k.ext_id);
+  }
+  try { const u = await adapter.getUserSmart(app, extId || email, email); return u && u.id != null ? String(u.id) : null; } catch { return null; } // else ask the app, if it can search by email
+}
 // Any ticket whose user is not stored yet gets another try after each sync (not more often than every 5 minutes per user).
 async function backfillUsers(app) {
   const rows = await all(`SELECT DISTINCT t.user_ext_id AS id, t.user_email AS email FROM tickets t LEFT JOIN users u ON u.app = t.app AND u.ext_id = t.user_ext_id
     WHERE t.app = ? AND t.user_ext_id IS NOT NULL AND u.ext_id IS NULL LIMIT 200`, app.key);
+  const noId = await all('SELECT ext_id, user_email FROM tickets WHERE app = ? AND (user_ext_id IS NULL OR user_ext_id = \'\') AND user_email IS NOT NULL LIMIT 100', app.key);
+  await pool(noId.filter((r) => !(userFail[`${app.key}:${r.user_email}`] && Date.now() - userFail[`${app.key}:${r.user_email}`].at < 5 * 60000)), CONCURRENCY, async (r) => {
+    const id = await resolveUserId(app, null, r.user_email);
+    if (id) { await run('UPDATE tickets SET user_ext_id = ? WHERE app = ? AND ext_id = ?', id, app.key, r.ext_id); await ensureUser(app, id, { force: true, email: r.user_email }); }
+    else userFail[`${app.key}:${r.user_email}`] = { msg: 'no id', at: Date.now() };
+  });
   const due = rows.filter((r) => !(userFail[`${app.key}:${r.id}`] && Date.now() - userFail[`${app.key}:${r.id}`].at < 5 * 60000));
   await pool(due, CONCURRENCY, (r) => ensureUser(app, r.id, { force: true, email: r.email }));
 }
@@ -152,4 +166,4 @@ async function syncAll(opts = {}) {
   return results;
 }
 
-module.exports = { userFail, syncTicket, syncApp: syncAppTracked, syncAll, checkHealth, ensureUser };
+module.exports = { userFail, syncTicket, syncApp: syncAppTracked, syncAll, checkHealth, ensureUser, resolveUserId };

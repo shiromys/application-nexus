@@ -208,21 +208,46 @@ function activityView(d) {
   const ev = d.events || [];
   return ev.length ? ev.map((e) => `<div class="evrow"><div>${chip(AEV[e.type] || e.type, e.outcome === 'failed' || e.type === 'error' || e.type === 'sign_in_failed' ? 'bad' : '')} ${esc(e.summary || '')}</div>
     <div class="evmeta">${dtime(e.occurred_at)}${e.area ? ' · ' + esc(e.area) : ''}${e.device ? ' · ' + esc(e.device) : ''}${e.country ? ' · ' + esc(e.country) : ''}</div></div>`).join('')
-    + '<div class="envnote">Only the events the app chose to share. No IP addresses or exact locations.</div>' : '<div class="envnote">No recent activity.</div>';
+    + `<div class="envnote">Showing ${ev.length} event${ev.length === 1 ? '' : 's'}, exactly as the app sent them. Nexus does not filter or hide any. Times are in your own time zone. No IP addresses or exact locations.</div>` : '<div class="envnote">No recent activity.</div>';
+}
+const pretty = (k) => { const s = String(k).replace(/[_-]+/g, ' ').trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
+const cell = (v) => v === null || v === undefined || v === '' ? '\u2014' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+// Apps describe a section in slightly different ways (columns as text or objects, "rows" or "items", layout missing). Accept all of them.
+function normSection(x) {
+  const s = Object.assign({}, x);
+  s.title = x.title || x.name || (x.id ? pretty(x.id) : 'Details');
+  const list = (v) => (Array.isArray(v) ? v : []);
+  s.layout = x.layout || (x.rows ? 'table' : x.metrics ? 'metrics' : x.events ? 'timeline' : 'summary');
+  if (s.layout === 'table' || s.layout === 'list') {
+    s.layout = 'table';
+    s.rows = list(x.rows).length ? list(x.rows) : list(x.items).length ? list(x.items) : list(x.data);
+    let cols = list(x.columns).map((c) => (typeof c === 'string' ? { key: c, label: pretty(c) } : { key: c.key ?? c.id ?? c.name ?? c.field, label: c.label ?? c.title ?? pretty(c.key ?? c.id ?? c.name ?? c.field) })).filter((c) => c.key !== undefined);
+    if (!cols.length) { const keys = []; s.rows.slice(0, 20).forEach((r) => Object.keys(r && typeof r === 'object' ? r : {}).forEach((k) => { if (!keys.includes(k) && k !== 'id') keys.push(k); })); cols = keys.map((k) => ({ key: k, label: pretty(k) })); }
+    s.columns = cols;
+  } else if (s.layout === 'summary') {
+    let items = list(x.items).length ? list(x.items) : list(x.fields);
+    if (!items.length && list(x.rows).length) { // rows that are not label/value pairs are really a table
+      if (x.rows.every((r) => r && 'label' in r && 'value' in r)) items = x.rows; else return normSection(Object.assign({}, x, { layout: 'table' }));
+    }
+    s.items = items;
+  } else if (s.layout === 'metrics') s.metrics = list(x.metrics).length ? x.metrics : list(x.items);
+  else if (s.layout === 'timeline') s.events = list(x.events).length ? x.events : list(x.items).length ? x.items : list(x.rows);
+  return s;
 }
 function sectionsView(d) {
-  const secs = d.sections || [];
+  const secs = (d.sections || []).map(normSection);
   if (!secs.length) return '<div class="envnote">This app has no extra sections for this user.</div>';
   return secs.map((x) => {
     let body = '';
-    if (x.layout === 'summary') body = `<dl>${(x.items || []).map((i) => `<dt>${esc(i.label)}</dt><dd>${esc(i.value)}</dd>`).join('')}</dl>`;
-    else if (x.layout === 'metrics') body = `<div class="metrics">${(x.metrics || []).map((m) => `<div><b>${esc(m.value)}${m.unit ? ' ' + esc(m.unit) : ''}</b><span>${esc(m.label)}</span></div>`).join('')}</div>`;
-    else if (x.layout === 'table') body = `<div class="tscroll"><table class="mini"><thead><tr>${(x.columns || []).map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${(x.rows || []).slice(0, 50).map((r) => `<tr class="${TONE[r.status] || ''}">${(x.columns || []).map((c) => `<td>${esc(r[c.key] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-    else if (x.layout === 'timeline') body = (x.events || []).map((e) => `<div class="evrow"><div><b>${esc(e.title)}</b></div><div class="evmeta">${dtime(e.at)}${e.detail ? ' · ' + esc(e.detail) : ''}</div></div>`).join('');
+    if (x.layout === 'summary') body = x.items.length ? `<dl>${x.items.map((i) => `<dt>${esc(i.label)}</dt><dd>${esc(cell(i.value))}</dd>`).join('')}</dl>` : '';
+    else if (x.layout === 'metrics') body = x.metrics.length ? `<div class="metrics">${x.metrics.map((m) => `<div><b>${esc(cell(m.value))}${m.unit ? ` <small>${esc(m.unit)}</small>` : ''}</b><span>${esc(m.label)}</span></div>`).join('')}</div>` : '';
+    else if (x.layout === 'table') body = x.rows.length ? `<div class="tscroll"><table class="mini"><thead><tr>${x.columns.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${x.rows.slice(0, 50).map((r) => `<tr class="${TONE[r.status] || ''}">${x.columns.map((c) => `<td>${esc(cell(r[c.key]))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '';
+    else if (x.layout === 'timeline') body = x.events.map((e) => `<div class="evrow"><div><b>${esc(e.title)}</b></div><div class="evmeta">${dtime(e.at)}${e.detail ? ' \u00b7 ' + esc(e.detail) : ''}</div></div>`).join('');
     else body = '<div class="envnote">This layout is not supported yet.</div>';
+    if (!body.replace(/<[^>]*>/g, '').trim()) body = '<div class="secempty">The app sent no entries for this section.</div>';
     const au = safeUrl(x.admin_url);
     return `<h3 class="subh">${esc(x.title)}</h3>${body}${au ? `<div class="envnote"><a href="${esc(au)}" target="_blank" rel="noopener noreferrer">Open in the app</a></div>` : ''}`;
-  }).join('') + '<div class="envnote">Read only. This is what the app chose to share.</div>';
+  }).join('') + '<div class="envnote">Read only. Nexus shows exactly what the app sends and adds nothing to it.</div>';
 }
 async function ensurePtab() {
   const u = S.detail?.user; if (!u || S.ptab === 'info') return;
