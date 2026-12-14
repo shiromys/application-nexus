@@ -204,3 +204,12 @@ table.t tbody tr{transition:background .12s}
 }
 .pill.wait{color:#8a4700}
 @media (prefers-color-scheme:dark){.pill.wait{color:#ffb866}}
+
+/* ---------- Inbox status tabs: count over label, five equal columns ---------- */
+#tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;padding:4px;margin:12px 12px 10px}
+#tabs .tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:7px 2px 6px;min-width:0;line-height:1.1}
+#tabs .tn{font-size:16px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--ink)}
+#tabs .tl{font-size:11.5px;font-weight:550;color:var(--muted)}
+#tabs .tab[aria-selected="true"] .tl{color:var(--accent);font-weight:650}
+#tabs .tab[aria-selected="true"] .tn{color:var(--accent)}
+#tabs .tab:not([aria-selected="true"]):hover{background:rgba(127,127,127,.1)}
