@@ -31,7 +31,7 @@ function shapeTicket(t, extra) {
     userId: `${t.app}:${t.user_ext_id}`, userEmail: t.user_email, assignee: t.assignee, createdAt: t.created_at, updatedAt: t.updated_at, unread: !!t.unread }, extra || {});
 }
 const shapeUser = (u) => u && ({ id: `${u.app}:${u.ext_id}`, app: u.app, name: u.name, email: u.email, plan: u.plan, accountStatus: u.account_status,
-  createdAt: u.created_at, lastActiveAt: u.last_active_at, adminUrl: u.admin_url });
+  createdAt: u.created_at, lastActiveAt: u.last_active_at, adminUrl: u.admin_url, accountType: u.account_type || null });
 
 async function loadTicket(req, res) {
   const { app, ext } = splitId(req.params.id);
@@ -125,11 +125,13 @@ api.get('/tickets/:id', ah(async (req, res) => {
   }
   const msgs = await all('SELECT * FROM messages WHERE app = ? AND ext_id = ? ORDER BY created_at, msg_id', t.app, t.ext_id);
   let u = await get('SELECT * FROM users WHERE app = ? AND ext_id = ?', t.app, t.user_ext_id), userError = null;
+  if (!u && t.user_ext_id) u = await get('SELECT * FROM users WHERE app = ? AND aliases LIKE ?', t.app, `%${JSON.stringify(String(t.user_ext_id))}%`) || u; // ticket written under an old guest id
   if (!u && t.user_ext_id && byKey[t.app]) { // not stored yet: ask the app right now, and say why if it will not answer
     const r = await sync.ensureUser(byKey[t.app], t.user_ext_id, { force: true, email: t.user_email });
     if (r.ok) u = await get('SELECT * FROM users WHERE app = ? AND ext_id = ?', t.app, t.user_ext_id); else userError = r.error;
   } else if (!u) userError = t.user_email ? `${byKey[t.app]?.name || 'The app'} sent only the email address ${t.user_email} with this ticket, and could not match it to a user (it may not support searching users by email). Ask the app team to include the user id on every ticket.` : 'This ticket has no user id and no email, so the app cannot be asked about the person.';
-  const others = await all('SELECT * FROM tickets WHERE app = ? AND user_ext_id = ? AND ext_id != ? ORDER BY updated_at DESC LIMIT 10', t.app, t.user_ext_id, t.ext_id);
+  const ids = [t.user_ext_id, ...(u ? [u.ext_id, ...(parseJ(u.aliases) || [])] : [])].filter(Boolean).map(String);
+  const others = ids.length ? await all(`SELECT * FROM tickets WHERE app = ? AND user_ext_id IN (${[...new Set(ids)].map(() => '?').join(',')}) AND ext_id != ? ORDER BY updated_at DESC LIMIT 10`, t.app, ...new Set(ids), t.ext_id) : [];
   const escs = (await all('SELECT * FROM escalations WHERE app = ? AND ticket_ext_id = ? ORDER BY raised_at DESC', t.app, t.ext_id)).map(esc.shape);
   if (t.unread) await run('UPDATE tickets SET unread = 0 WHERE app = ? AND ext_id = ?', t.app, t.ext_id);
   res.json({
@@ -168,7 +170,7 @@ api.get('/users', async (req, res) => {
   const scope = A.scopeApps(req.agent); const where = [], args = [];
   if (scope) { where.push(`u.app IN (${scope.map(() => '?').join(',') || "''"})`); args.push(...scope); }
   if (req.query.q) { const like = `%${String(req.query.q).toLowerCase().slice(0, 80)}%`; where.push('(LOWER(u.name) LIKE ? OR LOWER(u.email) LIKE ?)'); args.push(like, like); }
-  const rows = await all(`SELECT u.*, (SELECT COUNT(*) FROM tickets t WHERE t.app = u.app AND t.user_ext_id = u.ext_id) AS ticket_count
+  const rows = await all(`SELECT u.*, (SELECT COUNT(*) FROM tickets t WHERE t.app = u.app AND (t.user_ext_id = u.ext_id OR u.aliases LIKE '%"' || t.user_ext_id || '"%')) AS ticket_count
     FROM users u ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY u.name LIMIT 300`, ...args);
   res.json({ users: rows.map((u) => Object.assign(shapeUser(u), { ticketCount: u.ticket_count })) });
 });
@@ -192,7 +194,7 @@ const PB = {
 };
 for (const [path, def] of Object.entries(PB)) {
   api.get(`/users/:id/${path}`, ah(async (req, res) => {
-    const i = req.params.id.indexOf(':'); const app = req.params.id.slice(0, i), ext = req.params.id.slice(i + 1);
+    const i = req.params.id.indexOf(':'); const app = req.params.id.slice(0, i); let ext = req.params.id.slice(i + 1);
     if (!byKey[app] || !A.canSeeApp(req.agent, app)) return res.status(404).json({ error: 'User not found.' });
     const h = await get('SELECT capabilities FROM app_health WHERE app = ?', app);
     const caps = h ? capList(h.capabilities) : null;
@@ -201,6 +203,8 @@ for (const [path, def] of Object.entries(PB)) {
     const ck = `${app}:${ext}:${path}`, hit = PB_CACHE.get(ck);
     let data = hit && Date.now() - hit.at < 30000 && !req.query.refresh ? hit.data : null;
     if (!data) {
+      const al = await get('SELECT ext_id FROM users WHERE app = ? AND aliases LIKE ?', app, `%${JSON.stringify(String(ext))}%`);
+      if (al) ext = String(al.ext_id);
       try { data = await def.load(byKey[app], ext); }
       catch (e) { // the id on this ticket may differ from the one the app uses now (same person, older ticket): find it by email and retry
         if (e.status !== 404) throw e;

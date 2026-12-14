@@ -40,6 +40,19 @@ async function upsertTicket(app, t) {
 
 const userFail = {}; // app:ext -> { msg, at }  (kept in memory; shown to support instead of a silent blank)
 // Fetches and stores one user. Returns { ok, error }. Never throws, but never hides a failure either.
+// Guest or registered? Apps may say it as account_type ("guest"/"registered"), is_guest (true/false) or similar.
+function acctType(u) {
+  const raw = u.account_type ?? u.user_type ?? u.type;
+  if (typeof raw === 'string') { const r = raw.toLowerCase(); if (/guest|anonym|visitor|unregist/.test(r)) return 'guest'; if (/regist|member|full|standard|account/.test(r)) return 'registered'; }
+  if (u.is_guest === true || u.guest === true) return 'guest';
+  if (u.is_guest === false || u.guest === false || u.is_registered === true) return 'registered';
+  return null;
+}
+// Earlier ids of the same person (a guest id before they registered).
+function aliasesOf(u) {
+  const v = u.previous_ids ?? u.merged_from ?? u.former_ids ?? u.aliases;
+  return Array.isArray(v) ? v.map((x) => String(x && typeof x === 'object' ? x.id : x)).filter(Boolean).slice(0, 20) : [];
+}
 async function ensureUser(app, extId, { force = false, email = null } = {}) {
   if (!extId) return { ok: false, error: 'The ticket has no user id.' };
   const row = await get('SELECT fetched_at FROM users WHERE app = ? AND ext_id = ?', app.key, extId);
@@ -49,10 +62,18 @@ async function ensureUser(app, extId, { force = false, email = null } = {}) {
     const u = Object.assign({}, u0);
     u.name = u.name || [u.first_name, u.last_name].filter(Boolean).join(' ') || u.full_name || u.username || u.email || String(extId);
     u.email = u.email || email || null;
-    await run(`INSERT INTO users (app, ext_id, name, email, plan, account_status, created_at, last_active_at, admin_url, fetched_at) VALUES (?,?,?,?,?,?,?,?,?,?)
+    const real = u0.id != null && String(u0.id) !== '' ? String(u0.id) : String(extId);
+    const al = aliasesOf(u);
+    if (real !== String(extId)) { // the app answered with a different id for this person (an old guest id): keep one record, under the id the app uses now
+      if (!al.includes(String(extId))) al.push(String(extId));
+      await run('UPDATE tickets SET user_ext_id = ? WHERE app = ? AND user_ext_id = ?', real, app.key, String(extId));
+      await run('DELETE FROM users WHERE app = ? AND ext_id = ?', app.key, String(extId));
+      extId = real;
+    }
+    await run(`INSERT INTO users (app, ext_id, name, email, plan, account_status, created_at, last_active_at, admin_url, fetched_at, account_type, aliases) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(app, ext_id) DO UPDATE SET name=excluded.name, email=excluded.email, plan=excluded.plan, account_status=excluded.account_status,
-           last_active_at=excluded.last_active_at, admin_url=excluded.admin_url, fetched_at=excluded.fetched_at`,
-    app.key, extId, u.name, u.email, u.plan == null ? null : String(u.plan), u.account_status == null ? null : String(u.account_status), u.created_at || null, u.last_active_at || null, u.admin_url || null, Date.now());
+           last_active_at=excluded.last_active_at, admin_url=excluded.admin_url, fetched_at=excluded.fetched_at, account_type=excluded.account_type, aliases=excluded.aliases`,
+    app.key, extId, u.name, u.email, u.plan == null ? null : String(u.plan), u.account_status == null ? null : String(u.account_status), u.created_at || null, u.last_active_at || null, u.admin_url || null, Date.now(), acctType(u), JSON.stringify(al));
     delete userFail[`${app.key}:${extId}`];
     return { ok: true };
   } catch (e) {
@@ -64,6 +85,10 @@ async function ensureUser(app, extId, { force = false, email = null } = {}) {
 }
 // Finds the id the app itself uses for a person, from the id on the ticket and/or the email. Returns null if the app cannot say.
 async function resolveUserId(app, extId, email) {
+  if (extId) { // an old (guest) id that the person has since replaced by a registered one
+    const al = await get('SELECT ext_id FROM users WHERE app = ? AND aliases LIKE ? AND ext_id <> ? LIMIT 1', app.key, `%${JSON.stringify(String(extId))}%`, String(extId));
+    if (al) return String(al.ext_id);
+  }
   if (email) { // first, a person this Nexus already knows under the same email (other tickets of theirs got through)
     const k = await get('SELECT ext_id FROM users WHERE app = ? AND LOWER(email) = LOWER(?) AND ext_id <> ? LIMIT 1', app.key, email, extId || '');
     if (k) return String(k.ext_id);

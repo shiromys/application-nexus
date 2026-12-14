@@ -33,6 +33,7 @@ async function api(method, path, body) {
 const attempt = async (fn) => { try { return await fn(); } catch (e) { if (e.message !== 'Signed out') toast(e.message); return null; } };
 
 /* ---------- sign in / out ---------- */
+const setWho = () => { $('#whoName').textContent = S.me.name; $('#who').textContent = [S.me.role, S.me.email].filter(Boolean).join(' \u00b7 '); $('#avatar').textContent = (S.me.name || '?').split(' ').map((p) => p[0]).join('').slice(0, 2).toUpperCase(); };
 function showLogin() { S.me = null; $('#shell').hidden = true; $('#login').hidden = false; $('#lPass').value = ''; }
 $('#loginForm').addEventListener('submit', async (ev) => {
   ev.preventDefault(); $('#lErr').textContent = '';
@@ -44,7 +45,7 @@ $('#logout').addEventListener('click', async () => { await api('POST', '/logout'
 async function start() {
   S.boot = await api('GET', '/bootstrap'); S.me = S.boot.me;
   $('#login').hidden = true; $('#shell').hidden = false;
-  $('#who').textContent = `${S.me.name} (${S.me.role})`;
+  setWho();
   $('#envTag').textContent = S.boot.env.mock ? 'Pretend apps' : 'Live apps'; $('#envTag').hidden = !S.boot.env.mock;
   $('#sim').hidden = !(S.boot.env.mock && isWriter());
   await loadTickets(); await loadEscs();
@@ -267,7 +268,7 @@ function renderPanel() {
   if (!tabs.some((x) => x[0] === S.ptab)) S.ptab = 'info';
   const missing = caps ? ['billing', 'activity', 'sections'].filter((c) => !caps.includes(c)) : [];
   let body;
-  if (S.ptab === 'info') body = `${u.stub ? `<div class="usererr"><b>${esc(a.name)} did not give this user's details.</b><div>${esc(d.userError || 'No reason was returned.')}</div><div class="evmeta">Billing, activity and app data below may still load. Usually the app's API key cannot read users, or the app has no such user. Check the key under Apps.</div><button class="btn sm" data-retryuser="1">Try again</button></div>` : ''}<dl><dt>App</dt><dd>${esc(a.name)}</dd><dt>Plan</dt><dd>${esc(u.plan)}</dd><dt>Account</dt><dd>${esc(u.accountStatus)}</dd>
+  if (S.ptab === 'info') body = `${u.stub ? `<div class="usererr"><b>${esc(a.name)} did not give this user's details.</b><div>${esc(d.userError || 'No reason was returned.')}</div><div class="evmeta">Billing, activity and app data below may still load. Usually the app's API key cannot read users, or the app has no such user. Check the key under Apps.</div><button class="btn sm" data-retryuser="1">Try again</button></div>` : ''}<dl><dt>App</dt><dd>${esc(a.name)}</dd><dt>Plan</dt><dd>${esc(u.plan)}</dd><dt>Account</dt><dd>${esc(u.accountStatus)}</dd>${u.accountType === 'guest' ? '<dt>Type</dt><dd>Guest. Has not created an account yet. Billing and activity still load.</dd>' : ''}
     <dt>Joined</dt><dd>${u.createdAt ? new Date(u.createdAt).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : ''}</dd><dt>Last active</dt><dd>${u.lastActiveAt ? rel(u.lastActiveAt) + ' ago' : ''}</dd></dl>
   ${canAct ? '<div class="btnrow"><button class="btn" data-act="resend_verification">Resend verification</button><button class="btn" data-act="send_password_reset">Send password reset</button></div>'
     : `<div class="envnote">${isWriter() ? esc(a.name) + ' does not offer user actions through its API yet.' : ''}</div>`}
@@ -281,7 +282,7 @@ function renderPanel() {
       : S.ptab === 'billing' ? billingView(r) : S.ptab === 'activity' ? activityView(r) : sectionsView(r);
   }
   el.innerHTML = `<div style="display:flex;align-items:center"><h2 style="margin-left:0">User</h2><button class="btn sm closep" id="closep" style="margin-left:auto">Close</button></div>
-  <div class="prof"><div class="av">${esc((u.name || '?').split(' ').map((p) => p[0]).join('').slice(0, 2))}</div><div><b>${esc(u.name)}</b><div class="mono" style="color:var(--muted)">${esc(u.email)}</div></div></div>
+  <div class="prof"><div class="av">${esc((u.name || '?').split(' ').map((p) => p[0]).join('').slice(0, 2))}</div><div><b>${esc(u.name)}</b> ${acctChip(u)}<div class="mono" style="color:var(--muted)">${esc(u.email)}</div></div></div>
   ${tabs.length > 1 ? `<div class="ptabs" role="tablist" aria-label="User information">${tabs.map(([k, l]) => `<button class="ptab" role="tab" data-ptab="${k}" aria-selected="${S.ptab === k}">${l}</button>`).join('')}</div>` : ''}
   ${S.ptab !== 'info' ? '<div class="fullrow"><button class="btn sm" data-full="1">Open full view</button> <button class="btn sm" data-refresh="1">Refresh</button></div>' : ''}
   ${body}`;
@@ -312,6 +313,9 @@ async function patch(fields) {
 /* ---------- events ---------- */
 document.addEventListener('click', async (e) => {
   const T = e.target;
+  const mt = T.closest('[data-menu]');
+  document.querySelectorAll('.menu').forEach((m) => { if (!mt || m.id !== 'menu-' + mt.dataset.menu) { m.hidden = true; const b = document.querySelector(`[data-menu="${m.id.slice(5)}"]`); if (b) b.setAttribute('aria-expanded', 'false'); } });
+  if (mt) { const m = $('#menu-' + mt.dataset.menu); m.hidden = !m.hidden; mt.setAttribute('aria-expanded', String(!m.hidden)); return; }
   const app = T.closest('[data-app]');
   if (app) {
     const k = app.dataset.app;
@@ -355,6 +359,7 @@ document.addEventListener('change', async (e) => {
   if (id === 'efs') { ef.status = e.target.value; $('#etbody').innerHTML = escRows(); }
   if (id === 'efa') { ef.app = e.target.value; $('#etbody').innerHTML = escRows(); }
   if (id === 'uapp') { uf.app = e.target.value; loadUsers(); }
+  if (id === 'utype') { uf.type = e.target.value; loadUsers(); }
   if (id === 'aapp') { af.app = e.target.value; $('#atbody').innerHTML = auditRows(); }
 });
 let qTimer;
@@ -366,6 +371,7 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (!S.me) return;
+  if (e.key === 'Escape') document.querySelectorAll('.menu').forEach((m) => { m.hidden = true; });
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.id === 'draft') { e.preventDefault(); send(); return; }
   if (typing || S.view !== 'inbox') return;
@@ -385,13 +391,22 @@ async function simulate() {
 /* ---------- pages ---------- */
 const head = (title, sub, extra) => `<div class="ph"><h1>${title}</h1><span class="sub2">${sub || ''}</span><span class="sp"></span>${extra || ''}</div>`;
 const appOpts = (sel) => '<option value="">All apps</option>' + S.boot.apps.filter((a) => a.enabled).map((a) => `<option value="${a.key}" ${a.key === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
-const uf = { q: '', app: '' }, af = { q: '', app: '' }, ef = { status: 'open', app: '' };
+const uf = { q: '', app: '', type: '' }, af = { q: '', app: '' }, ef = { status: 'open', app: '' };
 let USERS = [], AUDIT = [];
 
 const NAV = [['inbox', 'Inbox'], ['escalations', 'Escalations'], ['overview', 'Overview'], ['users', 'Users'], ['apps', 'Apps'], ['audit', 'Audit log'], ['team', 'Team', 'admin'], ['outbox', 'Outbox', 'admin'], ['settings', 'Settings']];
+const NARROW = matchMedia('(max-width:820px)');
+const primaryKeys = () => (NARROW.matches ? ['inbox', 'escalations'] : ['inbox', 'escalations', 'overview', 'users']);
+NARROW.addEventListener('change', () => { if (S.me) renderNav(); });
+const CHEV = '<svg class="chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function renderNav() {
   const n = S.tickets.filter((t) => t.status === 'open').length, e = S.escs.filter((x) => x.status !== 'resolved').length;
-  $('#views').innerHTML = NAV.filter((x) => !x[2] || isAdmin()).map(([k, l]) => `<button class="vbtn" data-view="${k}" aria-current="${S.view === k}">${l}${k === 'inbox' ? ` <span class="mono">${n}</span>` : ''}${k === 'escalations' ? ` <span class="mono">${e}</span>` : ''}</button>`).join('');
+  const items = NAV.filter((x) => !x[2] || isAdmin()), prim = items.filter((x) => primaryKeys().includes(x[0])), more = items.filter((x) => !primaryKeys().includes(x[0]));
+  const cur = more.find((x) => x[0] === S.view);
+  const count = (k) => (k === 'inbox' ? (n ? `<span class="cnt">${n}</span>` : '') : k === 'escalations' ? (e ? `<span class="cnt hot">${e}</span>` : '') : '');
+  $('#views').innerHTML = prim.map(([k, l]) => `<button class="vbtn" data-view="${k}" aria-current="${S.view === k}">${l}${count(k)}</button>`).join('')
+    + `<div class="menuwrap"><button class="vbtn morebtn" data-menu="manage" aria-haspopup="menu" aria-expanded="false" aria-current="${!!cur}">${cur ? cur[1] : 'Manage'}${CHEV}</button>
+      <div class="menu" id="menu-manage" role="menu" hidden>${more.map(([k, l]) => `<button class="mitem" role="menuitem" data-view="${k}" aria-current="${S.view === k}">${l}</button>`).join('')}</div></div>`;
 }
 async function setView(v) {
   S.view = v; $('#inbox').hidden = v !== 'inbox'; $('#page').hidden = v === 'inbox'; document.body.classList.remove('show-panel'); renderNav();
@@ -407,7 +422,7 @@ async function setView(v) {
   });
   if (S.view === v) { $('#page').innerHTML = PAGES[v](); $('#page').scrollTop = 0; renderNav(); }
 }
-async function loadUsers() { USERS = (await api('GET', '/users' + (uf.q ? '?q=' + encodeURIComponent(uf.q) : ''))).users.filter((u) => !uf.app || u.app === uf.app); $('#utbody').innerHTML = userRows(); }
+async function loadUsers() { USERS = (await api('GET', '/users' + (uf.q ? '?q=' + encodeURIComponent(uf.q) : ''))).users.filter((u) => (!uf.app || u.app === uf.app) && (!uf.type || (uf.type === 'unknown' ? !u.accountType : u.accountType === uf.type))); $('#utbody').innerHTML = userRows(); }
 
 function pageOverview() {
   const T = S.tickets, open = T.filter((t) => t.status === 'open');
@@ -435,11 +450,12 @@ function pageOverview() {
   <div class="cols2"><section class="card"><h3>Open tickets by app</h3>${bars}</section><section class="card"><h3>New tickets, last 14 days</h3>${svg}</section></div>
   <div class="cols2"><section class="card"><h3>Needs attention</h3>${att}</section><section class="card"><h3>Workload</h3>${wk}<div class="hint" style="margin:10px 0 0">Open and pending tickets by assignee.</div></section></div>`;
 }
+const acctChip = (u) => u.accountType === 'guest' ? '<span class="chip2 guest" title="Has not created an account yet">Guest</span>' : u.accountType === 'registered' ? '<span class="chip2 reg" title="Has an account">Registered</span>' : '';
 function userRows() {
-  const rows = USERS.map((u) => `<tr class="click" data-user="${esc(u.email)}"><td><b style="font-weight:500">${esc(u.name)}</b></td><td class="mono">${esc(u.email)}</td><td>${dotOf(u.app)} ${esc(appBy(u.app).name)}</td><td>${esc(u.plan)}</td><td>${esc(u.accountStatus)}</td><td>${u.lastActiveAt ? rel(u.lastActiveAt) + ' ago' : ''}</td><td class="mono">${u.ticketCount}</td></tr>`).join('');
+  const rows = USERS.map((u) => `<tr class="click" data-user="${esc(u.email)}"><td><b style="font-weight:500">${esc(u.name)}</b></td><td class="mono">${esc(u.email)}</td><td>${dotOf(u.app)} ${esc(appBy(u.app).name)}</td><td>${esc(u.plan)}</td><td>${acctChip(u)} ${esc(u.accountStatus)}</td><td>${u.lastActiveAt ? rel(u.lastActiveAt) + ' ago' : ''}</td><td class="mono">${u.ticketCount}</td></tr>`).join('');
   return rows || '<tr><td colspan="7" class="empty">No users match.</td></tr>';
 }
-const pageUsers = () => head('Users', 'People the Nexus has seen in tickets, across all apps') + `<div class="tbar"><input id="uq" type="search" placeholder="Name or email" aria-label="Search users" value="${esc(uf.q)}"><select id="uapp" aria-label="App">${appOpts(uf.app)}</select></div>
+const pageUsers = () => head('Users', 'People the Nexus has seen in tickets, across all apps') + `<div class="tbar"><input id="uq" type="search" placeholder="Name or email" aria-label="Search users" value="${esc(uf.q)}"><select id="uapp" aria-label="App">${appOpts(uf.app)}</select><select id="utype" aria-label="Guest or registered"><option value="">Guests and registered</option><option value="guest"${uf.type === 'guest' ? ' selected' : ''}>Guests only</option><option value="registered"${uf.type === 'registered' ? ' selected' : ''}>Registered only</option><option value="unknown"${uf.type === 'unknown' ? ' selected' : ''}>Not stated by the app</option></select></div>
   <div class="tw"><table class="t"><thead><tr><th>Name</th><th>Email</th><th>App</th><th>Plan</th><th>Account</th><th>Last active</th><th>Tickets</th></tr></thead><tbody id="utbody">${userRows()}</tbody></table></div>`;
 
 const ENDPOINTS = [['tickets.list', 'GET /tickets', true], ['tickets.get', 'GET /tickets/{id}', true], ['messages.create', 'POST /tickets/{id}/messages', true], ['tickets.update', 'PATCH /tickets/{id}', true], ['users.get', 'GET /users/{id}', true],
@@ -552,7 +568,7 @@ async function doAction(what, arg) {
   if (what === 'removedemo') modal('Remove demo applications', '<p style="margin:0">This deletes the demo apps and their sample tickets. Your own applications are not touched.</p>', 'Remove demo apps', async () => { if (!await attempt(() => api('POST', '/apps/demo/remove'))) return false; await afterAppChange(); toast('Demo applications removed.'); });
   if (what === 'invite') openInvite();
   if (what === 'teamedit') openEdit(+arg);
-  if (what === 'savename') { const r = await attempt(() => api('PATCH', '/me', { name: $('#myName').value })); if (r) { S.me.name = r.me.name; $('#who').textContent = `${S.me.name} (${S.me.role})`; toast('Name saved.'); } }
+  if (what === 'savename') { const r = await attempt(() => api('PATCH', '/me', { name: $('#myName').value })); if (r) { S.me.name = r.me.name; setWho(); toast('Name saved.'); } }
   if (what === 'signoutall') { if (await attempt(() => api('POST', '/sessions/revoke'))) showLogin(); }
   if (what === 'teamreset') { const r = await attempt(() => api('PATCH', '/team/' + arg, { resetPassword: true })); if (r) modal('New temporary password', `<p style="margin:0 0 6px">Give this to the person. They should change it after signing in.</p><div class="codebox">${esc(r.tempPassword)}</div>`); }
   if (what === 'teamlock') { const [id, on] = arg.split(':'); if (await attempt(() => api('PATCH', '/team/' + id, { active: on === '1' }))) setView('team'); }

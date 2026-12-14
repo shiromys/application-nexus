@@ -159,6 +159,15 @@ function seedState() {
     st.apps[app].tickets.push({ id, subject, status, priority, channel, user_id: uid, user_email: st.apps[app].users[uid].email, assignee,
       created_at: messages[0].created_at, updated_at: messages[messages.length - 1].created_at, messages });
   }
+  // Guests: pay by email without an account. One registered later: new id, old guest id listed in previous_ids.
+  for (const a of Object.keys(st.apps)) for (const u of Object.values(st.apps[a].users)) u.account_type = u.account_type || 'registered';
+  const mkU = (app, id, name, email, plan, extra) => { st.apps[app].users[id] = Object.assign({ id, name, email, plan, account_status: 'active', created_at: ago(3 * 1440), last_active_at: ago(90), admin_url: `https://admin.${slug(demoName(app))}.example/users/${id}` }, extra); };
+  const mkT = (app, uid, subject, text, mins) => { const id = String(st.seq++), when = ago(mins); st.apps[app].tickets.push({ id, subject, status: 'open', priority: 'normal', channel: 'form', user_id: uid, user_email: (st.apps[app].users[uid] || { email: 'sam.guest@example.com' }).email, assignee: null, created_at: when, updated_at: when, messages: [{ id: `${id}-m0`, ticket_id: id, type: 'user', author: 'Sam Guest', body_text: text, attachments: [], created_at: when }] }); };
+  mkU('ira', 'g-501', 'Priya Guest', 'priya.guest@example.com', 'Pro', { account_type: 'guest' });
+  mkT('ira', 'g-501', 'Paid but cannot download my resume', 'I paid by email and have no account. How do I download?', 55);
+  mkU('ira', 'u-901', 'Sam Guest', 'sam.guest@example.com', 'Pro', { account_type: 'registered', previous_ids: ['g-777'] });
+  mkT('ira', 'u-901', 'Question about my invoice', 'Hi, can I get my invoice again?', 40);
+  mkT('ira', 'g-777', 'Payment went through twice?', 'I checked out as a guest and see two charges.', 300); // written before they registered; the old id no longer exists
   const extra = Number(process.env.NEXUS_MOCK_EXTRA) || 0; // testing aid: many extra tickets, each from its own user
   for (let i = 0; i < extra; i++) {
     const id = `x${i}`, tid = String(st.seq++), when = ago(600 + i);
