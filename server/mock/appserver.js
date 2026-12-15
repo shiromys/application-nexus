@@ -188,7 +188,7 @@ function save() {
 
 const err = (res, status, code, message) => res.status(status).json({ error: { code, message } });
 const has = (app, cap) => !(MISSING[app] || []).includes(cap);
-const publicTicket = (t) => ({
+const publicTicket = (t, st) => ({ user_name: process.env.NEXUS_MOCK_USERNAME && st?.users?.[t.user_id] ? st.users[t.user_id].name : undefined,
   id: t.id, subject: t.subject, status: t.status, priority: t.priority, channel: t.channel, user_id: t.user_id,
   user_email: t.user_email, assignee: t.assignee, created_at: t.created_at, updated_at: t.updated_at,
   last_message_preview: (t.messages[t.messages.length - 1]?.body_text || '').slice(0, 200)
@@ -270,7 +270,7 @@ function start() {
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 100);
     const start = parseInt(req.query.cursor, 10) || 0;
     const page = list.slice(start, start + limit);
-    res.json({ items: page.map(publicTicket), next_cursor: start + limit < list.length ? String(start + limit) : null });
+    res.json({ items: page.map((t) => publicTicket(t, req.st)), next_cursor: start + limit < list.length ? String(start + limit) : null });
   });
   r.get('/tickets/:id', need('tickets.get'), (req, res) => {
     const t = req.st.tickets.find((x) => x.id === req.params.id);

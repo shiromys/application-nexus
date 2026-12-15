@@ -26,9 +26,12 @@ const parseJ = (x) => { try { return x ? JSON.parse(x) : null; } catch { return 
 const splitId = esc.splitId;
 const tid = (app, ext) => `${app}-${ext}`;
 
+// A name worth showing: not empty and not just the user's id (older records kept the id when the app sent no name).
+const looksLikeId = (n, ...ids) => !n || ids.some((i) => i && String(i) === String(n)) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(n).trim()) || /^[a-z]{1,4}[-_]?[0-9a-z]{10,}$/i.test(String(n).trim());
+const niceName = (n, t) => (looksLikeId(n, t.user_ext_id) ? null : n);
 function shapeTicket(t, extra) {
   return Object.assign({ id: tid(t.app, t.ext_id), app: t.app, extId: t.ext_id, subject: t.subject, status: t.status, priority: t.priority, channel: t.channel,
-    userId: `${t.app}:${t.user_ext_id}`, userEmail: t.user_email, assignee: t.assignee, createdAt: t.created_at, updatedAt: t.updated_at, unread: !!t.unread }, extra || {});
+    userId: `${t.app}:${t.user_ext_id}`, userEmail: t.user_email, userNameFromApp: t.user_name || null, assignee: t.assignee, createdAt: t.created_at, updatedAt: t.updated_at, unread: !!t.unread }, extra || {});
 }
 const shapeUser = (u) => u && ({ id: `${u.app}:${u.ext_id}`, app: u.app, name: u.name, email: u.email, plan: u.plan, accountStatus: u.account_status,
   createdAt: u.created_at, lastActiveAt: u.last_active_at, adminUrl: u.admin_url, accountType: u.account_type || null });
@@ -107,14 +110,14 @@ api.get('/tickets', async (req, res) => {
     where.push(`(LOWER(t.subject) LIKE ? OR LOWER(t.user_email) LIKE ? OR LOWER(u.name) LIKE ? OR LOWER(t.app || '-' || t.ext_id) LIKE ? OR EXISTS (SELECT 1 FROM messages m WHERE m.app = t.app AND m.ext_id = t.ext_id AND LOWER(m.body_text) LIKE ?))`);
     args.push(like, like, like, like, like);
   }
-  const rows = await all(`SELECT t.*, u.name AS user_name,
+  const rows = await all(`SELECT t.*, u.name AS u_name,
       (SELECT body_text FROM messages m WHERE m.app = t.app AND m.ext_id = t.ext_id ORDER BY created_at DESC LIMIT 1) AS preview,
       (SELECT type FROM messages m WHERE m.app = t.app AND m.ext_id = t.ext_id ORDER BY created_at DESC LIMIT 1) AS last_type,
       (SELECT created_at FROM messages m WHERE m.app = t.app AND m.ext_id = t.ext_id ORDER BY created_at DESC LIMIT 1) AS last_at,
       (SELECT COUNT(*) FROM escalations e WHERE e.app = t.app AND e.ticket_ext_id = t.ext_id) AS esc_count
     FROM tickets t LEFT JOIN users u ON u.app = t.app AND u.ext_id = t.user_ext_id
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY t.updated_at DESC LIMIT 300`, ...args);
-  res.json({ tickets: rows.map((r) => shapeTicket(r, { userName: r.user_name || r.user_email, preview: (r.preview || '').slice(0, 140), lastType: r.last_type, lastAt: r.last_at, escCount: r.esc_count })) });
+  res.json({ tickets: rows.map((r) => shapeTicket(r, { userName: niceName(r.u_name, r) || r.user_name || r.user_email || 'Unknown user', preview: (r.preview || '').slice(0, 140), lastType: r.last_type, lastAt: r.last_at, escCount: r.esc_count })) });
 });
 
 api.get('/tickets/:id', ah(async (req, res) => {
@@ -145,7 +148,7 @@ api.get('/tickets/:id', ah(async (req, res) => {
   res.json({
     ticket: shapeTicket(t, { unread: false }),
     messages: msgs.map((m) => ({ id: m.msg_id, type: m.type, author: m.author, text: m.body_text, attachments: JSON.parse(m.attachments || '[]'), at: m.created_at })),
-    msgNote, user: shapeUser(u), userError, otherTickets: others.map((o) => shapeTicket(o)), escalations: escs
+    msgNote, user: (() => { const su = shapeUser(u); if (su && looksLikeId(su.name, u.ext_id, t.user_ext_id)) su.name = t.user_name || su.email || 'Unknown user'; return su; })(), userError, otherTickets: others.map((o) => shapeTicket(o)), escalations: escs
   });
 }));
 

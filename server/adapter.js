@@ -27,7 +27,7 @@ function normTicket(t) {
   const created = pick(t, 'created_at', 'createdAt', 'created', 'opened_at');
   const out = { id: id === undefined ? undefined : String(id), subject: pick(t, 'subject', 'title', 'topic', 'category', 'type'), status: String(pick(t, 'status', 'state') || 'open').toLowerCase(),
     priority: String(pick(t, 'priority') || 'normal').toLowerCase(), channel: pick(t, 'channel', 'source'), user_id: pick(t, 'user_id', 'userId', 'customer_id', 'requester_id'),
-    user_email: pick(t, 'user_email', 'email', 'customer_email', 'requester_email', 'userEmail'), assignee: pick(t, 'assignee', 'assigned_to', 'assignee_email'),
+    user_name: pick(t, 'user_name', 'userName', 'customer_name', 'requester_name', 'user_full_name'), user_email: pick(t, 'user_email', 'email', 'customer_email', 'requester_email', 'userEmail'), assignee: pick(t, 'assignee', 'assigned_to', 'assignee_email'),
     created_at: created, updated_at: pick(t, 'updated_at', 'updatedAt', 'updated', 'last_activity_at') || created };
   if (!['open', 'pending', 'resolved', 'closed'].includes(out.status)) out.status = ({ replied: 'pending', answered: 'pending', waiting: 'pending', solved: 'resolved', done: 'resolved', new: 'open' })[out.status] || 'open';
   if (!['low', 'normal', 'high', 'urgent'].includes(out.priority)) out.priority = 'normal';

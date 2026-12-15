@@ -77,7 +77,7 @@ async function loadTickets() {
 async function loadEscs() { S.escs = (await api('GET', '/escalations')).escalations; }
 async function loadDetail() {
   if (!S.sel) { S.detail = null; return; }
-  try { S.detail = await api('GET', '/tickets/' + encodeURIComponent(S.sel)); { const dd = S.detail, tk = dd.ticket; if (!dd.user && tk.userId) dd.user = { id: tk.userId, app: tk.app, name: tk.userEmail || 'Unknown user', email: tk.userEmail || '', plan: '', accountStatus: 'unknown', stub: true }; } const t = S.tickets.find((x) => x.id === S.sel); if (t) t.unread = false; }
+  try { S.detail = await api('GET', '/tickets/' + encodeURIComponent(S.sel)); { const dd = S.detail, tk = dd.ticket; if (!dd.user && tk.userId) dd.user = { id: tk.userId, app: tk.app, name: tk.userNameFromApp || tk.userEmail || 'Unknown user', email: tk.userEmail || '', plan: '', accountStatus: 'unknown', stub: true }; } const t = S.tickets.find((x) => x.id === S.sel); if (t) t.unread = false; }
   catch (e) { S.detail = null; if (e.message !== 'Signed out') toast(e.message); }
 }
 async function refreshApps() { S.boot.apps = (await api('GET', '/apps')).apps; }
@@ -140,7 +140,7 @@ function renderThread() {
     <button class="btn back" id="back">Back</button> <button class="btn detailsbtn" id="details" style="float:right">User details</button>
     <h1>${esc(t.subject)}</h1>
     <div class="th-meta"><span class="dot" style="background:hsl(${a.hue} 55% 46%)"></span><b style="color:var(--ink);font-weight:500">${esc(a.name)}</b><span class="mono">${esc(t.id)}</span>
-      <span>From <b style="color:var(--ink);font-weight:500">${esc(u.name)}</b> (${esc(u.email)})</span>
+      <span>From <b style="color:var(--ink);font-weight:500">${esc(u.name)}</b>${u.email && u.email !== u.name ? ` (${esc(u.email)})` : ''}</span>
       <label>Status <select id="sStatus" ${w ? '' : 'disabled'}>${['open', 'pending', 'resolved', 'closed'].map((v) => opt(v, v, t.status)).join('')}</select></label>
       <label>Priority <select id="sPri" ${w ? '' : 'disabled'}>${['low', 'normal', 'high', 'urgent'].map((v) => opt(v, v, t.priority)).join('')}</select></label>
       <label>Assignee <select id="sAss" ${w ? '' : 'disabled'}>${opt('', 'Unassigned', t.assignee || '')}${S.boot.agents.map((g) => opt(g.email, g.email === S.me.email ? 'Me' : g.name, t.assignee || '')).join('')}</select></label>
@@ -151,7 +151,7 @@ function renderThread() {
   ${w ? `<div class="composer ${mode === 'note' ? 'isnote' : ''}"><div class="modes">
       <button class="mode" data-mode="reply" aria-pressed="${mode === 'reply'}">Reply to user</button><button class="mode" data-mode="note" aria-pressed="${mode === 'note'}">Internal note</button>
       <select id="canned" aria-label="Insert a saved reply"><option value="">Saved replies</option>${canned().map((c, i) => `<option value="${i}">${esc(c[0])}</option>`).join('')}</select></div>
-    <textarea id="draft" placeholder="${mode === 'note' ? 'Write a note for your team' : 'Write a reply to ' + esc(u.name)}">${esc(S.drafts[t.id] || '')}</textarea>
+    <textarea id="draft" placeholder="${mode === 'note' ? 'Write a note for your team' : (u.name && u.name !== 'Unknown user' ? 'Write a reply to ' + esc(u.name) : 'Write a reply')}">${esc(S.drafts[t.id] || '')}</textarea>
     <div class="crow"><span>${mode === 'note' ? 'Visible to support staff only.' : 'Sent to ' + esc(u.email) + ' through ' + esc(a.name) + '.'}</span><span class="sp"></span><span>Ctrl + Enter to send</span>
       <button class="btn primary" id="send">${mode === 'note' ? 'Add note' : 'Send reply'}</button></div></div>` : '<div class="readonly">Your role is read-only. You can read tickets but not reply or change them.</div>'}`;
   const ms = $('#msgs'); ms.scrollTop = ms.scrollHeight;

@@ -25,11 +25,12 @@ async function upsertTicket(app, t) {
   const beforeCount = (await get('SELECT COUNT(*) AS n FROM messages WHERE app = ? AND ext_id = ?', app.key, t.id)).n;
   let unread = before ? before.unread : (last && last.type === 'user' ? 1 : 0);
   if (before && msgs.length > beforeCount && last && last.type === 'user') unread = 1; // a new message from the user
-  await run(`INSERT INTO tickets (app, ext_id, subject, status, priority, channel, user_ext_id, user_email, assignee, created_at, updated_at, unread)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+  await run(`INSERT INTO tickets (app, ext_id, subject, status, priority, channel, user_ext_id, user_email, assignee, created_at, updated_at, unread, user_name)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(app, ext_id) DO UPDATE SET subject=excluded.subject, status=excluded.status, priority=excluded.priority, channel=excluded.channel,
-         user_ext_id=excluded.user_ext_id, user_email=excluded.user_email, assignee=excluded.assignee, updated_at=excluded.updated_at, unread=excluded.unread`,
-  app.key, t.id, t.subject, t.status, t.priority, t.channel, t.user_id, t.user_email, t.assignee, t.created_at, t.updated_at, unread);
+         user_ext_id=excluded.user_ext_id, user_email=excluded.user_email, assignee=excluded.assignee, updated_at=excluded.updated_at, unread=excluded.unread,
+         user_name=COALESCE(excluded.user_name, tickets.user_name)`,
+  app.key, t.id, t.subject, t.status, t.priority, t.channel, t.user_id, t.user_email, t.assignee, t.created_at, t.updated_at, unread, t.user_name ? String(t.user_name).slice(0, 200) : null);
   for (const [i, m0] of msgs.entries()) {
     const m = Object.assign({}, m0, { id: String(m0.id ?? i), type: m0.type ?? 'user', author: m0.author ?? '', body_text: m0.body_text ?? m0.body ?? '', created_at: m0.created_at ?? t.created_at });
     await run(`INSERT INTO messages (app, ext_id, msg_id, type, author, body_text, attachments, created_at) VALUES (?,?,?,?,?,?,?,?)
@@ -54,14 +55,15 @@ function aliasesOf(u) {
   const v = u.previous_ids ?? u.merged_from ?? u.former_ids ?? u.aliases;
   return Array.isArray(v) ? v.map((x) => String(x && typeof x === 'object' ? x.id : x)).filter(Boolean).slice(0, 20) : [];
 }
-async function ensureUser(app, extId, { force = false, email = null } = {}) {
+async function ensureUser(app, extId, { force = false, email = null, name = null } = {}) {
   if (!extId) return { ok: false, error: 'The ticket has no user id.' };
-  const row = await get('SELECT fetched_at FROM users WHERE app = ? AND ext_id = ?', app.key, extId);
-  if (!force && row && Date.now() - row.fetched_at < USER_TTL_MS) return { ok: true };
+  const row = await get('SELECT fetched_at, name FROM users WHERE app = ? AND ext_id = ?', app.key, extId);
+  const idName = row && (String(row.name) === String(extId) || /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(row.name))); // an old record that kept the id as the name is fetched again
+  if (!force && row && !idName && Date.now() - row.fetched_at < USER_TTL_MS) return { ok: true };
   try {
     const u0 = await adapter.getUserSmart(app, extId, email);
     const u = Object.assign({}, u0);
-    u.name = u.name || [u.first_name, u.last_name].filter(Boolean).join(' ') || u.full_name || u.username || u.email || String(extId);
+    u.name = u.name || [u.first_name, u.last_name].filter(Boolean).join(' ') || u.full_name || u.username || name || u.email || email || String(extId);
     u.email = u.email || email || null;
     const real = u0.id != null && String(u0.id) !== '' ? String(u0.id) : String(extId);
     const al = aliasesOf(u);
@@ -110,10 +112,11 @@ async function backfillUsers(app) {
   await pool(due, CONCURRENCY, (r) => ensureUser(app, r.id, { force: true, email: r.email }));
 }
 
-async function syncTicket(app, extId) {
+async function syncTicket(app, extId, nameHint) {
   const t = await adapter.getTicket(app, extId);
+  if (!t.user_name && nameHint) t.user_name = nameHint; // the list names the person even when the single-ticket reply does not
   await upsertTicket(app, t);
-  await ensureUser(app, t.user_id, { email: t.user_email });
+  await ensureUser(app, t.user_id, { email: t.user_email, name: t.user_name });
   return t;
 }
 
@@ -125,14 +128,19 @@ async function syncApp(app, { full = false } = {}) {
   let cursor, n = 0;
   // What we already hold, so a ticket that has not changed is never downloaded again. Some apps ignore
   // updated_since and return every ticket each time; without this check each cycle would re-fetch them all.
-  const known = new Map((await all('SELECT ext_id, updated_at FROM tickets WHERE app = ?', app.key)).map((r) => [r.ext_id, r.updated_at]));
+  const rowsK = await all('SELECT ext_id, updated_at, user_name FROM tickets WHERE app = ?', app.key);
+  const known = new Map(rowsK.map((r) => [r.ext_id, r.updated_at])), knownName = new Map(rowsK.map((r) => [r.ext_id, r.user_name]));
   // Tickets we hold with no messages (stored before the messages could be read) are fetched again, at most every 10 minutes each.
   const empty = new Set((await all('SELECT t.ext_id FROM tickets t WHERE t.app = ? AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.app = t.app AND m.ext_id = t.ext_id)', app.key)).map((r) => r.ext_id).filter((id) => {
     if (Date.now() - (emptyTried[`${app.key}:${id}`] || 0) < 10 * 60000) return false; emptyTried[`${app.key}:${id}`] = Date.now(); return true; }));
   do {
     const page = await adapter.listTickets(app, { updated_since: since, limit: 100, cursor });
     const changed = page.items.filter((it) => it.id !== undefined && (known.get(String(it.id)) !== (it.updated_at ?? it.created_at) || empty.has(String(it.id))));
-    await pool(changed, CONCURRENCY, async (item) => { await syncTicket(app, item.id); n++; });
+    const changedIds = new Set(changed.map((it) => String(it.id)));
+    for (const it of page.items) { // a ticket that did not change still gets its person's name from the list
+      if (it.id !== undefined && it.user_name && !changedIds.has(String(it.id)) && knownName.get(String(it.id)) !== String(it.user_name)) await run('UPDATE tickets SET user_name = ? WHERE app = ? AND ext_id = ?', String(it.user_name).slice(0, 200), app.key, String(it.id));
+    }
+    await pool(changed, CONCURRENCY, async (item) => { await syncTicket(app, item.id, item.user_name); n++; });
     cursor = page.next_cursor;
   } while (cursor);
   await backfillUsers(app);
