@@ -38,6 +38,7 @@ async function upsertTicket(app, t) {
   }
 }
 
+const emptyTried = {};
 const userFail = {}; // app:ext -> { msg, at }  (kept in memory; shown to support instead of a silent blank)
 // Fetches and stores one user. Returns { ok, error }. Never throws, but never hides a failure either.
 // Guest or registered? Apps may say it as account_type ("guest"/"registered"), is_guest (true/false) or similar.
@@ -125,9 +126,12 @@ async function syncApp(app, { full = false } = {}) {
   // What we already hold, so a ticket that has not changed is never downloaded again. Some apps ignore
   // updated_since and return every ticket each time; without this check each cycle would re-fetch them all.
   const known = new Map((await all('SELECT ext_id, updated_at FROM tickets WHERE app = ?', app.key)).map((r) => [r.ext_id, r.updated_at]));
+  // Tickets we hold with no messages (stored before the messages could be read) are fetched again, at most every 10 minutes each.
+  const empty = new Set((await all('SELECT t.ext_id FROM tickets t WHERE t.app = ? AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.app = t.app AND m.ext_id = t.ext_id)', app.key)).map((r) => r.ext_id).filter((id) => {
+    if (Date.now() - (emptyTried[`${app.key}:${id}`] || 0) < 10 * 60000) return false; emptyTried[`${app.key}:${id}`] = Date.now(); return true; }));
   do {
     const page = await adapter.listTickets(app, { updated_since: since, limit: 100, cursor });
-    const changed = page.items.filter((it) => it.id !== undefined && known.get(String(it.id)) !== (it.updated_at ?? it.created_at));
+    const changed = page.items.filter((it) => it.id !== undefined && (known.get(String(it.id)) !== (it.updated_at ?? it.created_at) || empty.has(String(it.id))));
     await pool(changed, CONCURRENCY, async (item) => { await syncTicket(app, item.id); n++; });
     cursor = page.next_cursor;
   } while (cursor);

@@ -274,8 +274,13 @@ function start() {
   });
   r.get('/tickets/:id', need('tickets.get'), (req, res) => {
     const t = req.st.tickets.find((x) => x.id === req.params.id);
-    return t ? res.json(Object.assign(publicTicket(t), { messages: t.messages })) : err(res, 404, 'not_found', 'Ticket not found');
+    if (!t) return err(res, 404, 'not_found', 'Ticket not found');
+    const shape = process.env.NEXUS_MOCK_MSGSHAPE; // test knob: sibling | endpoint | none
+    if (shape === 'sibling') return res.json({ ticket: publicTicket(t), messages: t.messages });
+    if (shape === 'endpoint' || shape === 'none') return res.json(publicTicket(t));
+    return res.json(Object.assign(publicTicket(t), { messages: t.messages }));
   });
+  r.get('/tickets/:id/messages', (req, res) => { const t = req.st.tickets.find((x) => x.id === req.params.id); if (!t) return err(res, 404, 'not_found', 'Ticket not found'); if (process.env.NEXUS_MOCK_MSGSHAPE === 'endpoint') return res.json({ items: t.messages }); err(res, 404, 'not_found', 'No such route'); });
   r.post('/tickets/:id/messages', need('messages.create'), (req, res) => {
     const t = req.st.tickets.find((x) => x.id === req.params.id);
     if (!t) return err(res, 404, 'not_found', 'Ticket not found');

@@ -131,7 +131,7 @@ function renderThread() {
       <label>Assignee <select id="sAss" ${w ? '' : 'disabled'}>${opt('', 'Unassigned', t.assignee || '')}${S.boot.agents.map((g) => opt(g.email, g.email === S.me.email ? 'Me' : g.name, t.assignee || '')).join('')}</select></label>
       ${w ? '<button class="btn sm" id="escalate">Escalate to app admin</button>' : ''}${escChips(d.escalations)}</div></div>
   ${statusBanner(a)}
-  <div class="msgs" id="msgs">${d.messages.map((m) => `<div class="msg ${m.type}"><div class="who2"><b>${esc(m.author)}</b>${m.type === 'note' ? '<span>Internal note, not shown to the user</span>' : ''}<span>${full(m.at)}</span></div>
+  <div class="msgs" id="msgs">${!d.messages.length && d.msgNote ? `<div class="secempty" role="status"><b>No messages to show</b><br>${esc(d.msgNote)}</div>` : ''}${d.messages.map((m) => `<div class="msg ${m.type}"><div class="who2"><b>${esc(m.author)}</b>${m.type === 'note' ? '<span>Internal note, not shown to the user</span>' : ''}<span>${full(m.at)}</span></div>
     <div class="body">${esc(m.text)}</div>${(m.attachments || []).map((f) => `<span class="att">${esc(f.name)} · ${esc(f.size)}</span>`).join('')}</div>`).join('')}</div>
   ${w ? `<div class="composer ${mode === 'note' ? 'isnote' : ''}"><div class="modes">
       <button class="mode" data-mode="reply" aria-pressed="${mode === 'reply'}">Reply to user</button><button class="mode" data-mode="note" aria-pressed="${mode === 'note'}">Internal note</button>

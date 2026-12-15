@@ -83,7 +83,28 @@ module.exports = {
     if (!Array.isArray(items)) throw new AppError(`${app.name} answered GET /tickets, but not with a list of tickets. Expected {"items":[...],"next_cursor":...}. It sent: ${JSON.stringify(d).slice(0, 160)}`, 0);
     return { items: items.map(normTicket), next_cursor: (Array.isArray(d) ? null : d?.next_cursor ?? d?.nextCursor ?? d?.cursor) || null };
   },
-  getTicket: async (app, id) => { const d = await call(app, 'GET', `/tickets/${encodeURIComponent(id)}`); return normTicket(d?.ticket || d?.data || d); },
+  // The ticket, with its messages. Apps put the messages in different places: inside the ticket, next to it
+  // ({ticket:{...}, messages:[...]}), or only at /tickets/{id}/messages. Try each, and as a last resort show the preview line.
+  getTicket: async (app, id) => {
+    const d = await call(app, 'GET', `/tickets/${encodeURIComponent(id)}`);
+    const base = (d && typeof d === 'object' && (d.ticket || d.data)) || d;
+    const t = normTicket(base);
+    if (!t) return t;
+    t._keys = base && typeof base === 'object' ? Object.keys(base) : [];
+    const toList = (v) => (Array.isArray(v) ? v : Array.isArray(v?.items) ? v.items : Array.isArray(v?.messages) ? v.messages : Array.isArray(v?.data) ? v.data : null);
+    if (!t.messages || !t.messages.length) {
+      const sib = d && d !== base ? toList(pick(d, 'messages', 'conversation', 'thread', 'replies', 'comments')) : null;
+      if (sib && sib.length) t.messages = sib.map(normMessage);
+    }
+    if (!t.messages || !t.messages.length) {
+      try { const r = await call(app, 'GET', `/tickets/${encodeURIComponent(id)}/messages`); const l = toList(r) || toList(pick(r || {}, 'messages', 'items', 'data')); if (l && l.length) t.messages = l.map(normMessage); } catch (e) { /* this app has no such endpoint */ }
+    }
+    if (!t.messages || !t.messages.length) {
+      const pv = base && pick(base, 'last_message_preview', 'preview', 'snippet', 'last_message');
+      if (pv) { t.messages = [normMessage({ body: typeof pv === 'object' ? pick(pv, 'body_text', 'body', 'text') : pv, created_at: t.created_at, type: 'user', author: '' }, 0)]; t.previewOnly = true; }
+    }
+    return t;
+  },
   postMessage: (app, id, body, opts) => call(app, 'POST', `/tickets/${encodeURIComponent(id)}/messages`, { body, ...opts }),
   patchTicket: (app, id, body, opts) => call(app, 'PATCH', `/tickets/${encodeURIComponent(id)}`, { body, ...opts }),
   getUser: (app, id) => call(app, 'GET', `/users/${encodeURIComponent(id)}`),

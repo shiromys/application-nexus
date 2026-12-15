@@ -123,7 +123,15 @@ api.get('/tickets/:id', ah(async (req, res) => {
     const id = await sync.resolveUserId(byKey[t.app], null, t.user_email);
     if (id) { await run('UPDATE tickets SET user_ext_id = ? WHERE app = ? AND ext_id = ?', id, t.app, t.ext_id); t = await get('SELECT * FROM tickets WHERE app = ? AND ext_id = ?', t.app, t.ext_id); }
   }
-  const msgs = await all('SELECT * FROM messages WHERE app = ? AND ext_id = ? ORDER BY created_at, msg_id', t.app, t.ext_id);
+  const loadMsgs = () => all('SELECT * FROM messages WHERE app = ? AND ext_id = ? ORDER BY created_at, msg_id', t.app, t.ext_id);
+  let msgs = await loadMsgs(), msgNote = null;
+  if (!msgs.length && byKey[t.app]?.configured) { // nothing stored: ask the app for the whole ticket right now
+    try {
+      const live = await sync.syncTicket(byKey[t.app], t.ext_id);
+      msgs = await loadMsgs();
+      if (!msgs.length) msgNote = `${byKey[t.app].name} sent this ticket with no messages (fields it sent: ${(live._keys || []).join(', ') || 'none'}). Ask the app team to include the messages in GET /tickets/${t.ext_id}.`;
+    } catch (e) { msgNote = `Could not load the messages from ${byKey[t.app].name}: ${e.message}`; }
+  }
   let u = await get('SELECT * FROM users WHERE app = ? AND ext_id = ?', t.app, t.user_ext_id), userError = null;
   if (!u && t.user_ext_id) u = await get('SELECT * FROM users WHERE app = ? AND aliases LIKE ?', t.app, `%${JSON.stringify(String(t.user_ext_id))}%`) || u; // ticket written under an old guest id
   if (!u && t.user_ext_id && byKey[t.app]) { // not stored yet: ask the app right now, and say why if it will not answer
@@ -137,7 +145,7 @@ api.get('/tickets/:id', ah(async (req, res) => {
   res.json({
     ticket: shapeTicket(t, { unread: false }),
     messages: msgs.map((m) => ({ id: m.msg_id, type: m.type, author: m.author, text: m.body_text, attachments: JSON.parse(m.attachments || '[]'), at: m.created_at })),
-    user: shapeUser(u), userError, otherTickets: others.map((o) => shapeTicket(o)), escalations: escs
+    msgNote, user: shapeUser(u), userError, otherTickets: others.map((o) => shapeTicket(o)), escalations: escs
   });
 }));
 
