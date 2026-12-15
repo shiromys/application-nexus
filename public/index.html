@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Application Nexus</title>
 <link rel="icon" type="image/png" href="/favicon.png">
+<script src="/theme-init.js"></script>
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/extra.css">
 <link rel="stylesheet" href="/theme.css">
@@ -45,10 +46,13 @@
   <input id="q" class="search" type="search" placeholder="Search tickets, people, emails  ( / )" aria-label="Search tickets">
   <span class="sp"></span>
   <button id="sim" class="btn" title="Makes a pretend app create a ticket and send a signed webhook" hidden>Simulate new ticket</button>
+  <button id="themeBtn" class="iconbtn" type="button" aria-label="Switch to dark mode" title="Switch light / dark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="i-moon"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></g><g class="i-sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></svg></button>
   <div class="menuwrap acct">
     <button id="acctBtn" class="avatarbtn" data-menu="acct" aria-haspopup="menu" aria-expanded="false" aria-label="Your account"><span id="avatar">?</span></button>
     <div class="menu right" id="menu-acct" role="menu" hidden>
       <div class="mhead"><b id="whoName"></b><span id="who"></span></div>
+      <div class="mgroup" role="group" aria-label="Appearance"><span class="mlabel">Appearance</span>
+        <div class="seg3"><button type="button" data-theme-set="system">System</button><button type="button" data-theme-set="light">Light</button><button type="button" data-theme-set="dark">Dark</button></div></div>
       <button id="logout" class="mitem danger" role="menuitem">Sign out</button>
     </div>
   </div>

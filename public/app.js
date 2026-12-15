@@ -41,6 +41,21 @@ $('#loginForm').addEventListener('submit', async (ev) => {
   catch (e) { $('#lErr').textContent = e.message; }
 });
 $('#pwToggle').addEventListener('click', (e) => { const p = $('#lPass'), show = p.type === 'password'; p.type = show ? 'text' : 'password'; e.currentTarget.textContent = show ? 'Hide' : 'Show'; e.currentTarget.setAttribute('aria-pressed', String(show)); e.currentTarget.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); });
+/* ---------- appearance: light, dark, or follow the device ---------- */
+const DARKMQ = matchMedia('(prefers-color-scheme: dark)');
+const themePref = () => { try { const t = localStorage.getItem('nexus.theme'); return t === 'light' || t === 'dark' ? t : 'system'; } catch { return 'system'; } };
+const themeNow = () => (themePref() === 'system' ? (DARKMQ.matches ? 'dark' : 'light') : themePref());
+function applyTheme(pref) {
+  try { if (pref === 'system') localStorage.removeItem('nexus.theme'); else localStorage.setItem('nexus.theme', pref); } catch {}
+  if (pref === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', pref);
+  const dark = themeNow() === 'dark', b = $('#themeBtn');
+  b.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode'); b.dataset.mode = dark ? 'dark' : 'light';
+  document.querySelectorAll('[data-theme-set]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.themeSet === pref)));
+}
+$('#themeBtn').addEventListener('click', () => applyTheme(themeNow() === 'dark' ? 'light' : 'dark'));
+document.querySelectorAll('[data-theme-set]').forEach((x) => x.addEventListener('click', () => applyTheme(x.dataset.themeSet)));
+DARKMQ.addEventListener('change', () => applyTheme(themePref()));
+applyTheme(themePref());
 $('#logout').addEventListener('click', async () => { await api('POST', '/logout').catch(() => {}); showLogin(); });
 
 async function start() {
@@ -317,6 +332,7 @@ async function patch(fields) {
 document.addEventListener('click', async (e) => {
   const T = e.target;
   if (T.closest('[data-clearq]')) { await clearSearch(); return; }
+  if (T.closest('.mgroup')) return; // choosing light, dark or system keeps the menu open
   const mt = T.closest('[data-menu]');
   document.querySelectorAll('.menu').forEach((m) => { if (!mt || m.id !== 'menu-' + mt.dataset.menu) { m.hidden = true; const b = document.querySelector(`[data-menu="${m.id.slice(5)}"]`); if (b) b.setAttribute('aria-expanded', 'false'); } });
   if (mt) { const m = $('#menu-' + mt.dataset.menu); m.hidden = !m.hidden; mt.setAttribute('aria-expanded', String(!m.hidden)); return; }
