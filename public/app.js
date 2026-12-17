@@ -222,7 +222,7 @@ function billingView(d, wide) {
     ${other.length ? `<h3 class="subh">Other billing activity</h3>${other.map((e) => `<div class="evrow"><div>${esc(e.description || String(e.type).replace(/_/g, ' '))} ${chip(String(e.type).replace(/_/g, ' '))}</div><div class="evmeta">${dtime(e.occurred_at)}${e.amount && Number(e.amount) ? ' · ' + money(e.amount, e.currency) : ''}${e.invoice_number ? ' · ' + esc(e.invoice_number) : ''}</div>${receiptText(e).length ? `<div class="evmeta">${receiptText(e).map(esc).join(' · ')}</div>` : ''}</div>`).join('')}` : ''}
     <div class="envnote">Everything here is read only. To refund, retry or change a payment, use <b>Escalate to app admin</b> on the ticket.${burl ? ` <span class="opt">Optional: if you have your own access to that app, <a href="${esc(burl)}" target="_blank" rel="noopener noreferrer">open this user's billing there</a>.</span>` : ''}</div>`;
 }
-const AEV = { signup: 'Sign-up', sign_in: 'Sign-in', sign_in_failed: 'Sign-in failed', action: 'Action', error: 'Error', plan_change: 'Plan', payment: 'Payment', ticket: 'Support', other: 'Other' };
+const AEV = { signup: 'Sign-up', sign_in: 'Sign-in', sign_out: 'Sign-out', sign_in_failed: 'Sign-in failed', action: 'Action', error: 'Error', plan_change: 'Plan', payment: 'Payment', ticket: 'Support', other: 'Other' };
 function activityView(d) {
   const ev = d.events || [];
   return ev.length ? ev.map((e) => `<div class="evrow"><div>${chip(AEV[e.type] || e.type, e.outcome === 'failed' || e.type === 'error' || e.type === 'sign_in_failed' ? 'bad' : '')} ${esc(e.summary || '')}</div>
